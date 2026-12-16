@@ -92,4 +92,15 @@ public enum ByteFormatting {
             return String(format: "%.0f MB", clamped / mb)
         }
     }
+
+    /// Adaptive decimal byte formatting across bytes, KB, MB, GB, and TB (for Disk Map tiles & inspector).
+    public static func adaptive(from bytes: Int64) -> String {
+        let clamped = max(0, bytes)
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .decimal
+        formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB, .useTB]
+        formatter.includesUnit = true
+        formatter.isAdaptive = true
+        return formatter.string(fromByteCount: clamped)
+    }
 }

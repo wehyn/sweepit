@@ -81,10 +81,7 @@ struct PanelRootView: View {
             Spacer()
 
             Button {
-                if model.selectedTab == .live {
-                    model.refreshLiveMetricsNow()
-                }
-                model.refreshStatus()
+                model.refreshVisibleContent()
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 12.5, weight: .medium))
@@ -100,7 +97,7 @@ struct PanelRootView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("Refresh disk status (⌘R)")
+            .help(model.isShowingDiskMap ? "Rescan disk map (⌘R)" : "Refresh disk status (⌘R)")
 
             Button {
                 model.isShowingSettings.toggle()
@@ -164,13 +161,15 @@ struct PanelRootView: View {
                 .keyboardShortcut("2", modifiers: .command)
             Button("") { model.selectedTab = .live }
                 .keyboardShortcut("3", modifiers: .command)
-            Button("") {
-                if model.selectedTab == .live {
-                    model.refreshLiveMetricsNow()
-                }
-                model.refreshStatus()
-            }
+            Button("") { model.refreshVisibleContent() }
                 .keyboardShortcut("r", modifiers: .command)
+            // Up one Disk Map folder; disabled at the root so Esc keeps its default behaviour there.
+            Button("") { model.navigateDiskMapUp() }
+                .keyboardShortcut(.escape, modifiers: [])
+                .disabled(!model.canNavigateDiskMapUp)
+            Button("") { model.navigateDiskMapUp() }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                .disabled(!model.canNavigateDiskMapUp)
         }
         .frame(width: 0, height: 0)
         .opacity(0)
