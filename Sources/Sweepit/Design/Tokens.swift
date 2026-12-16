@@ -36,6 +36,18 @@ enum SweepitColor {
         dark: NSColor(srgbRed: 0.231, green: 0.620, blue: 1.00, alpha: 1)
     ))
 
+    /// System indigo — secondary telemetry tint (e.g. wired memory segment).
+    static let liveSecondary = Color(nsColor: .dynamic(
+        light: NSColor(srgbRed: 0.345, green: 0.337, blue: 0.839, alpha: 1),
+        dark: NSColor(srgbRed: 0.451, green: 0.443, blue: 0.941, alpha: 1)
+    ))
+
+    /// macOS system red — critical load, critical memory pressure, or critical thermal state.
+    static let critical = Color(nsColor: .dynamic(
+        light: NSColor(srgbRed: 0.882, green: 0.192, blue: 0.165, alpha: 1),
+        dark: NSColor(srgbRed: 1.00, green: 0.322, blue: 0.286, alpha: 1)
+    ))
+
     static let kept = Color.primary.opacity(0.32)
     static let keptSecondary = Color.primary.opacity(0.17)
     static let track = Color.primary.opacity(0.08)
