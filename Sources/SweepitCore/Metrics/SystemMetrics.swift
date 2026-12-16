@@ -442,6 +442,12 @@ public enum MetricsMath {
         }
     }
 
+    /// Filters out virtual/tunnel interfaces (e.g. `utun*`, `awdl*`, `llw*`, `lo*`) that would
+    /// double-count traffic already measured on physical NICs (`en*`, `pdp_ip*`).
+    public static func isPhysicalNetworkInterface(_ name: String) -> Bool {
+        name.hasPrefix("en") || name.hasPrefix("pdp_ip")
+    }
+
     /// Appends a sample to a rolling history array while capping its length at `maxCount`.
     public static func appendRolling<T>(_ value: T, to history: [T], maxCount: Int) -> [T] {
         guard maxCount > 0 else { return [] }

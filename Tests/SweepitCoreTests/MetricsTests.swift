@@ -181,6 +181,18 @@ struct ThroughputRateTests {
         #expect(ByteFormatting.rate(bytesPerSecond: 1_800_000_000) == "1.8 GB/s")
     }
 
+    @Test("Identifies physical network interfaces and excludes VPN/virtual duplicates")
+    func filtersPhysicalNetworkInterfaces() {
+        #expect(MetricsMath.isPhysicalNetworkInterface("en0"))
+        #expect(MetricsMath.isPhysicalNetworkInterface("en7"))
+        #expect(MetricsMath.isPhysicalNetworkInterface("pdp_ip0"))
+        #expect(!MetricsMath.isPhysicalNetworkInterface("lo0"))
+        #expect(!MetricsMath.isPhysicalNetworkInterface("utun3"))
+        #expect(!MetricsMath.isPhysicalNetworkInterface("awdl0"))
+        #expect(!MetricsMath.isPhysicalNetworkInterface("llw0"))
+        #expect(!MetricsMath.isPhysicalNetworkInterface("bridge100"))
+    }
+
     @Test("Formats binary memory footprints and whole-GB capacities")
     func formatsMemoryStrings() {
         let gib: Int64 = 1_073_741_824

@@ -163,7 +163,8 @@ enum NativeMetricReaders {
         )
     }
 
-    /// Sums cumulative ingress and egress bytes across active, non-loopback `AF_LINK` interfaces via `getifaddrs`.
+    /// Sums cumulative ingress and egress bytes across active physical `AF_LINK` interfaces via `getifaddrs`,
+    /// avoiding VPN/virtual tunnel double-counting (falling back to non-loopback interfaces if no `en*` is active).
     static func readNetworkBytes() -> (bytesIn: UInt64, bytesOut: UInt64) {
         var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else {
@@ -171,8 +172,12 @@ enum NativeMetricReaders {
         }
         defer { freeifaddrs(first) }
 
-        var totalIn: UInt64 = 0
-        var totalOut: UInt64 = 0
+        var physicalIn: UInt64 = 0
+        var physicalOut: UInt64 = 0
+        var hasPhysical = false
+
+        var fallbackIn: UInt64 = 0
+        var fallbackOut: UInt64 = 0
 
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let current = cursor {
@@ -187,14 +192,26 @@ enum NativeMetricReaders {
                addr.pointee.sa_family == UInt8(AF_LINK),
                let dataPtr = interface.ifa_data {
                 let data = dataPtr.assumingMemoryBound(to: if_data.self).pointee
-                totalIn &+= UInt64(data.ifi_ibytes)
-                totalOut &+= UInt64(data.ifi_obytes)
+                let bytesIn = UInt64(data.ifi_ibytes)
+                let bytesOut = UInt64(data.ifi_obytes)
+
+                fallbackIn &+= bytesIn
+                fallbackOut &+= bytesOut
+
+                if let namePtr = interface.ifa_name {
+                    let name = String(cString: namePtr)
+                    if MetricsMath.isPhysicalNetworkInterface(name) {
+                        hasPhysical = true
+                        physicalIn &+= bytesIn
+                        physicalOut &+= bytesOut
+                    }
+                }
             }
 
             cursor = interface.ifa_next
         }
 
-        return (totalIn, totalOut)
+        return hasPhysical ? (physicalIn, physicalOut) : (fallbackIn, fallbackOut)
     }
 
     /// Sums cumulative read and write bytes from IOKit `IOBlockStorageDriver` statistics dictionaries.

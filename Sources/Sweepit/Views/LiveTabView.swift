@@ -115,35 +115,28 @@ struct LiveTabView: View {
             }
 
             GeometryReader { geo in
-                let totalW = geo.size.width
-                let appW = totalW * memory.appFraction
-                let wiredW = totalW * memory.wiredFraction
-                let compW = totalW * memory.compressedFraction
+                let segments: [(fraction: Double, color: Color)] = [
+                    (memory.appFraction, SweepitColor.live),
+                    (memory.wiredFraction, SweepitColor.liveSecondary),
+                    (memory.compressedFraction, SweepitColor.review),
+                    (memory.freeFraction, SweepitColor.track)
+                ].filter { $0.fraction > 0.005 }
 
-                HStack(spacing: 2) {
-                    if memory.appFraction > 0.005 {
+                let gap: CGFloat = 2
+                let totalGap = CGFloat(max(0, segments.count - 1)) * gap
+                let usableW = max(0, geo.size.width - totalGap)
+                let fractionSum = max(0.0001, segments.reduce(0) { $0 + $1.fraction })
+
+                HStack(spacing: gap) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(SweepitColor.live)
-                            .frame(width: max(4, appW))
-                    }
-                    if memory.wiredFraction > 0.005 {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(SweepitColor.liveSecondary)
-                            .frame(width: max(4, wiredW))
-                    }
-                    if memory.compressedFraction > 0.005 {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(SweepitColor.review)
-                            .frame(width: max(4, compW))
-                    }
-                    if memory.freeFraction > 0.005 {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(SweepitColor.track)
-                            .frame(maxWidth: .infinity)
+                            .fill(segment.color)
+                            .frame(width: max(0, usableW * CGFloat(segment.fraction / fractionSum)))
                     }
                 }
             }
             .frame(height: 8)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
 
             HStack(spacing: 10) {
                 memoryLegendItem(color: SweepitColor.live, label: "App", bytes: memory.appBytes)

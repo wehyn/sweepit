@@ -13,7 +13,7 @@ public final class SystemMetricsSampler: Sendable {
         var lastProcessCPUNanos: [Int32: UInt64]?
     }
 
-    private let topProcessLimit: Int
+    let topProcessLimit: Int
     private let state: Mutex<SamplerState>
 
     public init(topProcessLimit: Int = 5) {
@@ -283,15 +283,17 @@ public actor MetricsMonitor {
         }
     }
 
-    /// Captures a single live delta snapshot (useful for quick on-demand previews).
+    /// Captures a single live delta snapshot using an isolated sampler so it never
+    /// disturbs an active streaming session's delta baselines.
     public func sampleOnce(warmup: Duration = .milliseconds(200)) async -> SystemMetricsSnapshot {
-        let sampler = self.sampler
+        let limit = self.sampler.topProcessLimit
         return await Task.detached(priority: .utility) {
-            sampler.prime()
+            let isolatedSampler = SystemMetricsSampler(topProcessLimit: limit)
+            isolatedSampler.prime()
             if warmup > .zero {
                 try? await Task.sleep(for: warmup)
             }
-            return sampler.sample()
+            return isolatedSampler.sample()
         }.value
     }
 }
