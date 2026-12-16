@@ -81,6 +81,14 @@ extension AppModel {
         didChangeDiskMapLevel()
     }
 
+    /// Selects a tile and starts scanning it in the background, so opening it next is instant.
+    func selectDiskNode(_ node: DiskTreeNode) {
+        selectedDiskNode = node
+        if needsDiskMapScan(node) {
+            prefetchDiskMapSubtree(at: node.path)
+        }
+    }
+
     func setDiskNode(_ node: DiskTreeNode, hovering: Bool) {
         if hovering {
             hoveredDiskNode = node
@@ -132,6 +140,7 @@ extension AppModel {
     fileprivate func scanDiskMapRoot() {
         diskMapTask?.cancel()
         cancelDiskMapSubtreeLoad()
+        cancelDiskMapPrefetches(keeping: nil)
         diskMapLoadedSubtrees = [:]
         diskMapDrillStack = [diskMapRootPath]
         selectedDiskNode = nil
@@ -150,6 +159,7 @@ extension AppModel {
             }
             guard !Task.isCancelled, let self else { return }
             self.isScanningDiskMap = false
+            self.prefetchDiskMapChildren()
         }
     }
 
@@ -157,10 +167,13 @@ extension AppModel {
         selectedDiskNode = nil
         hoveredDiskNode = nil
         let path = currentDiskMapPath
+        cancelDiskMapPrefetches(keeping: path)
         if path == diskMapRootPath {
             cancelDiskMapSubtreeLoad()
+            prefetchDiskMapChildren()
         } else if let node = diskMapNode(atPath: path), !node.hasUnloadedChildren {
             cancelDiskMapSubtreeLoad()
+            prefetchDiskMapChildren()
         } else if loadingDiskMapPath != path {
             loadDiskMapSubtree(at: path)
         }
@@ -169,14 +182,67 @@ extension AppModel {
     fileprivate func loadDiskMapSubtree(at path: String) {
         cancelDiskMapSubtreeLoad()
         loadingDiskMapPath = path
+        // Reuse a background scan of this folder if one is already running.
+        let pending = diskMapPrefetchTasks.removeValue(forKey: path)
         let scanner = diskMapScanner
         diskMapDrillTask = Task { [weak self] in
-            let scanned = try? await scanner.scan(rootPath: path)
+            let root: DiskTreeNode?
+            if let pending {
+                root = await pending.value
+            } else {
+                root = try? await scanner.scan(rootPath: path).root
+            }
             guard !Task.isCancelled, let self else { return }
-            if let scanned {
-                self.diskMapLoadedSubtrees[path] = scanned.root
+            if let root {
+                self.diskMapLoadedSubtrees[path] = root
             }
             self.loadingDiskMapPath = nil
+            if path == self.currentDiskMapPath {
+                self.prefetchDiskMapChildren()
+            }
+        }
+    }
+
+    /// How many of the current folder's largest subfolders to scan ahead of a drill-down.
+    private static let prefetchLimit = 3
+
+    /// Scans the largest not-yet-scanned subfolders of the folder being shown, one level ahead.
+    fileprivate func prefetchDiskMapChildren() {
+        guard !isScanningDiskMap, let node = currentDiskMapNode else { return }
+        let candidates = node.children
+            .filter(needsDiskMapScan)
+            .prefix(Self.prefetchLimit)
+        for child in candidates {
+            prefetchDiskMapSubtree(at: child.path)
+        }
+    }
+
+    /// True when drilling into `node` would have to wait for a scan.
+    fileprivate func needsDiskMapScan(_ node: DiskTreeNode) -> Bool {
+        node.isDrillable && node.hasUnloadedChildren && diskMapLoadedSubtrees[node.path] == nil
+    }
+
+    fileprivate func prefetchDiskMapSubtree(at path: String) {
+        guard diskMapPrefetchTasks[path] == nil, loadingDiskMapPath != path else { return }
+        let scanner = diskMapScanner
+        diskMapPrefetchTasks[path] = Task(priority: .utility) { [weak self] in
+            let root = try? await scanner.scan(rootPath: path).root
+            guard !Task.isCancelled, let self else { return root }
+            self.diskMapPrefetchTasks[path] = nil
+            if let root {
+                self.diskMapLoadedSubtrees[path] = root
+            }
+            return root
+        }
+    }
+
+    /// Cancels background scans that are not direct subfolders of `path` (all of them when nil).
+    fileprivate func cancelDiskMapPrefetches(keeping path: String?) {
+        for (prefetchPath, task) in diskMapPrefetchTasks {
+            let parent = (prefetchPath as NSString).deletingLastPathComponent
+            if let path, parent == path || prefetchPath == path { continue }
+            task.cancel()
+            diskMapPrefetchTasks[prefetchPath] = nil
         }
     }
 

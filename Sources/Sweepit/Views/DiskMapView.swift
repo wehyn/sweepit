@@ -148,7 +148,7 @@ struct DiskMapView: View {
                         match: { model.diskReclaimMatch(for: $0) },
                         isQueuedForClean: { model.isDiskNodeQueuedForClean($0) },
                         onHover: { model.setDiskNode($0, hovering: $1) },
-                        onSelect: { model.selectedDiskNode = $0 },
+                        onSelect: { model.selectDiskNode($0) },
                         onDrill: { model.drillIntoDiskNode($0) },
                         onReveal: { model.revealPathInFinder($0.path) },
                         onToggleClean: { model.toggleDiskNodeInClean($0) }

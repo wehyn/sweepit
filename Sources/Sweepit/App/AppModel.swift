@@ -142,6 +142,8 @@ final class AppModel {
     let diskMapScanner: DiskMapScanner
     var diskMapTask: Task<Void, Never>?
     var diskMapDrillTask: Task<Void, Never>?
+    /// Background scans of folders one level below the one being shown, keyed by path.
+    @ObservationIgnored var diskMapPrefetchTasks: [String: Task<DiskTreeNode?, Never>] = [:]
 
     var liveCPUPercent: Double? {
         liveSnapshot?.cpu.totalPercent
