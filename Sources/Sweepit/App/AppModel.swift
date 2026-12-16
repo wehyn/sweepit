@@ -53,7 +53,8 @@ final class AppModel {
     var selectedTab: SweepitTab = .clean
     var exploreSubtab: ExploreSubtab = .diskMap
     var isShowingSettings = false
-    var isShowingPlanPreview = false
+    var isShowingCleanConfirmation = false
+    var isShowingOperationLog = false
     var isTrendExpanded = false
 
     var isScanning = false
@@ -61,6 +62,12 @@ final class AppModel {
     var totalProbes = 0
     var lastScannedAt: Date?
     var scanDurationSeconds: TimeInterval = 0
+
+    var isCleaning = false
+    var cleanProgress: ReclaimProgress?
+    var lastCleanSummary: ReclaimRunSummary?
+    var runningAppConflicts: [RunningAppConflict] = []
+    var operationHistory: [ReclaimRunSummary] = []
 
     var volume: VolumeSummary
     var fdaStatus: FullDiskAccessStatus
@@ -95,18 +102,31 @@ final class AppModel {
     private let fdaChecker: FullDiskAccessChecker
     private let loginController: any LaunchAtLoginControlling
     private let scanEngine: ScanEngine
+    private let reclaimEngine: ReclaimEngine
+    private let operationLogStore: OperationLogStore
+    private let runningBundleIDsProvider: @Sendable () -> Set<String>
     private var scanTask: Task<Void, Never>?
+    private var cleanTask: Task<Void, Never>?
 
     init(
         settings: AppSettingsStore = AppSettingsStore(),
         fdaChecker: FullDiskAccessChecker = FullDiskAccessChecker(),
         loginController: any LaunchAtLoginControlling = SystemLaunchAtLoginController(),
-        scanEngine: ScanEngine = ScanEngine()
+        scanEngine: ScanEngine = ScanEngine(),
+        operationLogStore: OperationLogStore = OperationLogStore(),
+        runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
+        reclaimEngine: ReclaimEngine? = nil
     ) {
         self.settings = settings
         self.fdaChecker = fdaChecker
         self.loginController = loginController
         self.scanEngine = scanEngine
+        self.operationLogStore = operationLogStore
+        self.runningBundleIDsProvider = runningBundleIDsProvider
+        self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
+            operationLog: operationLogStore,
+            runningBundleIDsProvider: runningBundleIDsProvider
+        )
 
         self.menuBarMetric = settings.menuBarMetric
         self.trashReviewItems = settings.trashReviewItems
@@ -121,6 +141,11 @@ final class AppModel {
         self.fdaStatus = fdaChecker.check()
         self.launchAtLoginState = loginController.currentState()
         self.scanSnapshot = ScanSnapshot(items: [], completedProbes: 0, totalProbes: 0, isComplete: false)
+        self.operationHistory = (try? operationLogStore.loadRecent(limit: 100)) ?? []
+    }
+
+    nonisolated static func liveRunningBundleIDs() -> Set<String> {
+        Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
     }
 
     var reclaimableSafeBytes: Int64 { scanSnapshot.safeBytes }
@@ -209,6 +234,9 @@ final class AppModel {
     }
 
     var scanStatusText: String {
+        if isCleaning {
+            return "Cleaning…"
+        }
         if isScanning {
             if totalProbes > 0 {
                 return "Scanning \(completedProbes)/\(totalProbes)…"
@@ -274,6 +302,92 @@ final class AppModel {
             }
         }
     }
+
+    // MARK: - Reclaim Execution & Operation Log
+
+    func openCleanConfirmation() {
+        let items = selectedItems
+        guard !items.isEmpty else { return }
+        let runningIDs = runningBundleIDsProvider()
+        runningAppConflicts = reclaimEngine.runningAppDetector.detectConflicts(
+            for: items,
+            runningBundleIDs: runningIDs
+        )
+        isShowingCleanConfirmation = true
+    }
+
+    func executeClean() {
+        let itemsToClean = selectedItems
+        guard !isCleaning, !itemsToClean.isEmpty else { return }
+
+        isCleaning = true
+        cleanProgress = ReclaimProgress(
+            completedTargets: 0,
+            totalTargets: max(1, selectedLeafCount),
+            currentItemTitle: itemsToClean.first?.title ?? "",
+            bytesFreedSoFar: 0
+        )
+
+        let engine = reclaimEngine
+        let options = ReclaimOptions(
+            trashReviewItems: trashReviewItems,
+            skipRunningApps: true
+        )
+
+        cleanTask = Task { [weak self] in
+            let summary = await engine.reclaim(
+                items: itemsToClean,
+                options: options,
+                onProgress: { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        self?.cleanProgress = progress
+                    }
+                }
+            )
+
+            guard let self else { return }
+            self.isCleaning = false
+            self.cleanProgress = nil
+            self.lastCleanSummary = summary
+            self.isShowingCleanConfirmation = false
+            self.reloadOperationHistory()
+            self.refreshStatus()
+        }
+    }
+
+    func dismissCleanSummary() {
+        lastCleanSummary = nil
+    }
+
+    func reloadOperationHistory() {
+        operationHistory = (try? operationLogStore.loadRecent(limit: 100)) ?? []
+    }
+
+    func openOperationLog() {
+        reloadOperationHistory()
+        isShowingSettings = false
+        isShowingOperationLog = true
+    }
+
+    func clearOperationLog() {
+        try? operationLogStore.clear()
+        reloadOperationHistory()
+    }
+
+    var operationLogFileExists: Bool {
+        FileManager.default.fileExists(atPath: operationLogStore.fileURL.path)
+    }
+
+    func revealOperationLogInFinder() {
+        if operationLogFileExists {
+            NSWorkspace.shared.activateFileViewerSelecting([operationLogStore.fileURL])
+        } else {
+            let dir = operationLogStore.fileURL.deletingLastPathComponent()
+            NSWorkspace.shared.activateFileViewerSelecting([dir])
+        }
+    }
+
+    // MARK: - Selection
 
     func selectionState(for item: ScanItem) -> SelectionState {
         guard item.isSelectable else { return .none }
