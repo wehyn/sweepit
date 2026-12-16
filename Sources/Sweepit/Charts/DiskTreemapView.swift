@@ -51,10 +51,13 @@ struct DiskTreemapView: View {
         .frame(width: width, height: height)
         .contentShape(Rectangle())
         .onHover { onHover(node, $0) }
-        .onTapGesture(count: 2) {
-            if node.isDrillable { onDrill(node) }
-        }
+        // Select on the first click with no delay; a double-click also drills in. Stacking
+        // `onTapGesture(count: 2)` above `onTapGesture` would hold every single click for the
+        // system double-click interval.
         .onTapGesture { onSelect(node) }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if node.isDrillable { onDrill(node) }
+        })
         .contextMenu {
             if node.isDrillable {
                 Button("Open") { onDrill(node) }
