@@ -101,6 +101,16 @@ public struct RunningAppDetector: Sendable {
         return matchBundleID(for: child, normalizedRunning: normalizedRunning)
     }
 
+    /// Returns the matching running bundle ID if the app `bundleID`, or one of its helpers, is running.
+    public func runningBundleID(
+        forAppBundleID bundleID: String,
+        runningBundleIDs: Set<String>
+    ) -> String? {
+        guard !runningBundleIDs.isEmpty else { return nil }
+        let normalizedRunning = runningBundleIDs.map { ($0.lowercased(), $0) }
+        return firstMatchingBundleID(candidates: [bundleID], normalizedRunning: normalizedRunning)
+    }
+
     private func matchBundleID(
         for item: ScanItem,
         normalizedRunning: [(lower: String, original: String)]

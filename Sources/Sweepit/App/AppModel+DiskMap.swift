@@ -28,10 +28,14 @@ extension AppModel {
             && !isShowingCleanConfirmation
     }
 
-    /// ⌘R: rescans the Disk Map level being shown when on Explore → Disk map, otherwise the Clean scan.
+    /// ⌘R: rescans the Disk Map level or the apps inventory when one is shown, otherwise the Clean scan.
     func refreshVisibleContent() {
         if isShowingDiskMap {
             refreshDiskMap()
+            return
+        }
+        if isShowingApps {
+            scanAppsInventory()
             return
         }
         if selectedTab == .live {

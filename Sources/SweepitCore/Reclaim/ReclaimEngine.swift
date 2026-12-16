@@ -95,6 +95,21 @@ public struct ReclaimEngine: Sendable {
         self.adminRemover = adminRemover
     }
 
+    /// The same engine (walker, running-app check, Trash handler, operation log) with a different
+    /// validator, e.g. `PathValidator.forAppOwnedTargets` for one app's cache clear or uninstall.
+    public func replacingPathValidator(_ validator: PathValidator) -> ReclaimEngine {
+        ReclaimEngine(
+            environment: environment,
+            pathValidator: validator,
+            walker: walker,
+            runningAppDetector: runningAppDetector,
+            operationLog: operationLog,
+            runningBundleIDsProvider: runningBundleIDsProvider,
+            trashHandler: trashHandler,
+            adminRemover: adminRemover
+        )
+    }
+
     /// Executes a validated reclaim run over the selected `ScanItem`s.
     public func reclaim(
         items: [ScanItem],
