@@ -42,6 +42,11 @@ struct PanelRootView: View {
         .onAppear {
             model.startScanIfNeeded()
         }
+        .sheet(isPresented: $model.isShowingOperationLog) {
+            OperationLogSheet(model: model) {
+                model.isShowingOperationLog = false
+            }
+        }
     }
 
     private var headerBar: some View {

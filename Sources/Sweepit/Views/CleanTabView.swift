@@ -8,6 +8,11 @@ struct CleanTabView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SweepitTokens.stackGap) {
             storageCard
+
+            if let summary = model.lastCleanSummary {
+                postCleanBanner(summary)
+            }
+
             reclaimableHeader
 
             if model.scanSnapshot.items.isEmpty {
@@ -18,10 +23,23 @@ struct CleanTabView: View {
 
             bottomTray
         }
-        .sheet(isPresented: $model.isShowingPlanPreview) {
-            PlanPreviewSheet(items: model.selectedItems) {
-                model.isShowingPlanPreview = false
-            }
+        .sheet(isPresented: $model.isShowingCleanConfirmation) {
+            CleanConfirmationSheet(
+                items: model.selectedItems,
+                trashReviewItems: model.trashReviewItems,
+                runningAppConflicts: model.runningAppConflicts,
+                isCleaning: model.isCleaning,
+                progress: model.cleanProgress,
+                onCancel: {
+                    if !model.isCleaning {
+                        model.isShowingCleanConfirmation = false
+                    }
+                },
+                onConfirm: {
+                    model.executeClean()
+                }
+            )
+            .interactiveDismissDisabled(model.isCleaning)
         }
     }
 
@@ -120,6 +138,85 @@ struct CleanTabView: View {
             }
         }
         .sweepitCard(padding: 11)
+    }
+
+    private func postCleanBanner(_ summary: ReclaimRunSummary) -> some View {
+        let hasWarnings = summary.skippedCount > 0 || summary.failedCount > 0
+        let accent = summary.failedCount > 0 ? SweepitColor.review : SweepitColor.safe
+        let iconName: String = if summary.failedCount > 0 {
+            "exclamationmark.triangle.fill"
+        } else if summary.totalBytesFreed > 0 {
+            "checkmark.circle.fill"
+        } else {
+            "info.circle.fill"
+        }
+
+        let headline = summary.totalBytesFreed > 0
+            ? "Freed \(ByteFormatting.string(from: summary.totalBytesFreed))"
+            : "Clean complete"
+
+        var parts: [String] = []
+        if summary.deletedCount > 0 {
+            parts.append("\(summary.deletedCount) cleared")
+        }
+        if summary.trashedCount > 0 {
+            parts.append("\(summary.trashedCount) moved to Trash")
+        }
+        if summary.skippedCount > 0 {
+            parts.append("\(summary.skippedCount) skipped")
+        }
+        if summary.failedCount > 0 {
+            parts.append("\(summary.failedCount) failed")
+        }
+        let detail = parts.isEmpty ? "No changes made" : parts.joined(separator: " · ")
+
+        return HStack(alignment: .center, spacing: 8) {
+            Image(systemName: iconName)
+                .font(.system(size: 13.5))
+                .foregroundStyle(accent)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(headline)
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button("View log") {
+                model.openOperationLog()
+            }
+            .buttonStyle(.link)
+            .font(.system(size: 11.5, weight: .medium))
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    model.dismissCleanSummary()
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss summary")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(accent.opacity(hasWarnings ? 0.12 : 0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(accent.opacity(0.28), lineWidth: 0.5)
+        )
     }
 
     private var reclaimableHeader: some View {
@@ -328,13 +425,13 @@ struct CleanTabView: View {
 
             Spacer()
 
-            Button(model.selectedItems.isEmpty ? "Preview plan…" : "Preview \(ByteFormatting.compactMenuBar(from: model.selectedBytes))…") {
-                model.isShowingPlanPreview = true
+            Button(model.selectedItems.isEmpty ? "Clean…" : "Clean \(ByteFormatting.compactMenuBar(from: model.selectedBytes))…") {
+                model.openCleanConfirmation()
             }
             .buttonStyle(.borderedProminent)
             .tint(SweepitColor.safeButton)
             .controlSize(.regular)
-            .disabled(model.selectedItems.isEmpty)
+            .disabled(model.selectedItems.isEmpty || model.isCleaning)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

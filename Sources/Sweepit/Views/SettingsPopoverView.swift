@@ -94,6 +94,34 @@ struct SettingsPopoverView: View {
             Divider()
 
             Button {
+                model.openOperationLog()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Text("Operation log…")
+                        .font(.system(size: 12.5))
+                    Spacer()
+                    if !model.operationHistory.isEmpty {
+                        Text("\(model.operationHistory.count)")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(SweepitColor.controlFill))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+
+            Button {
                 NSApplication.shared.terminate(nil)
             } label: {
                 HStack {
