@@ -104,6 +104,9 @@ public struct PathValidator: Sendable {
     /// Set only by `forAppOwnedTargets`: lets its exact app-owned scopes reach inside
     /// `appOverridableSubtrees`. No other protected subtree can ever be overridden.
     private let permitsAppOwnedLocations: Bool
+    /// Exact project-artifact paths added by `addingProjectArtifactTargets`. Only these exact
+    /// paths may sit inside `projectOverridableSubtrees` (~/Documents, ~/Desktop).
+    private let projectArtifactPaths: Set<String>
 
     public init(
         environment: ProbeEnvironment = .live(),
@@ -114,7 +117,8 @@ public struct PathValidator: Sendable {
             environment: environment,
             allowedScopes: allowedScopes ?? Self.defaultScopes(for: environment),
             selfBundlePath: selfBundlePath,
-            permitsAppOwnedLocations: false
+            permitsAppOwnedLocations: false,
+            projectArtifactPaths: []
         )
     }
 
@@ -122,7 +126,8 @@ public struct PathValidator: Sendable {
         environment: ProbeEnvironment,
         allowedScopes: [AllowedScope],
         selfBundlePath: String?,
-        permitsAppOwnedLocations: Bool
+        permitsAppOwnedLocations: Bool,
+        projectArtifactPaths: Set<String>
     ) {
         self.environment = environment
         self.allowedScopes = allowedScopes
@@ -130,6 +135,31 @@ public struct PathValidator: Sendable {
         self.protectedSubtrees = Self.buildProtectedSubtrees(for: environment)
         self.selfBundlePath = selfBundlePath.map(Self.normalize)
         self.permitsAppOwnedLocations = permitsAppOwnedLocations
+        self.projectArtifactPaths = projectArtifactPaths
+    }
+
+    /// This validator plus one exact scope per project build folder that `ProjectArtifactRules`
+    /// still recognises inside `scanRoots`: depth 0, moved as a whole, never emptied in place.
+    /// The project root, its sources and anything inside the artifact stay out of scope.
+    public func addingProjectArtifactTargets(_ paths: [String], scanRoots: [String]) -> PathValidator {
+        let accepted = paths.filter {
+            ProjectArtifactRules.isRemovableArtifact($0, scanRoots: scanRoots, environment: environment)
+        }
+        let scopes = accepted.map {
+            AllowedScope(
+                rootPath: $0,
+                allowSelfAsContainer: true,
+                preserveContainerOnClear: false,
+                maxDepthFromRoot: 0
+            )
+        }
+        return PathValidator(
+            environment: environment,
+            allowedScopes: scopes + allowedScopes,
+            selfBundlePath: selfBundlePath,
+            permitsAppOwnedLocations: permitsAppOwnedLocations,
+            projectArtifactPaths: projectArtifactPaths.union(scopes.map(\.rootPath))
+        )
     }
 
     /// A validator for one app operation (cache clear or uninstall). Its only scopes are the exact
@@ -157,7 +187,8 @@ public struct PathValidator: Sendable {
             environment: environment,
             allowedScopes: scopes,
             selfBundlePath: selfBundlePath,
-            permitsAppOwnedLocations: true
+            permitsAppOwnedLocations: true,
+            projectArtifactPaths: []
         )
     }
 
@@ -453,6 +484,15 @@ public struct PathValidator: Sendable {
         ]
     }
 
+    /// User folders that may hold project build output. Only an exact scoped artifact path
+    /// (`projectArtifactPaths`) may sit inside them; the folders themselves stay protected.
+    private static func projectOverridableSubtrees(for environment: ProbeEnvironment) -> Set<String> {
+        [
+            normalize(environment.homePath("Documents")),
+            normalize(environment.homePath("Desktop"))
+        ]
+    }
+
     private func isProtected(_ path: String, matchedScope: AllowedScope?) -> Bool {
         if protectedExactPaths.contains(path) {
             return true
@@ -460,9 +500,12 @@ public struct PathValidator: Sendable {
         if let selfBundlePath, path == selfBundlePath || path.hasPrefix(selfBundlePath + "/") {
             return true
         }
-        let overridable = (permitsAppOwnedLocations && matchedScope != nil)
+        var overridable = (permitsAppOwnedLocations && matchedScope != nil)
             ? Self.appOverridableSubtrees(for: environment)
             : []
+        if let matchedScope, path == matchedScope.rootPath, projectArtifactPaths.contains(path) {
+            overridable.formUnion(Self.projectOverridableSubtrees(for: environment))
+        }
         for subtree in protectedSubtrees where path == subtree || path.hasPrefix(subtree + "/") {
             if path != subtree && overridable.contains(subtree) {
                 continue

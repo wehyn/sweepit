@@ -95,9 +95,13 @@ final class AppModel {
         didSet { diskReclaimIndex = DiskReclaimIndex(snapshot: scanSnapshot) }
     }
     /// Selected top-level items (used for leaf items without children).
-    var selectedItemIDs: Set<String> = []
+    var selectedItemIDs: Set<String> = [] {
+        didSet { if oldValue != selectedItemIDs { selectionDidChange() } }
+    }
     /// Selected child IDs (used for expandable items that have `children`).
-    var selectedChildIDs: Set<String> = []
+    var selectedChildIDs: Set<String> = [] {
+        didSet { if oldValue != selectedChildIDs { selectionDidChange() } }
+    }
     /// Expanded parent item IDs in the Clean list.
     var expandedItemIDs: Set<String> = []
     private var hasInitializedSelection = false
@@ -149,6 +153,8 @@ final class AppModel {
 
     // Apps (Milestone 6). State and actions live in AppModel+Apps.swift.
     let apps: AppsTabState
+    // History, trend, growth notes, planner and low-space alert (Milestone 7). See AppModel+History.swift.
+    let insights: InsightsState
 
     var liveCPUPercent: Double? {
         liveSnapshot?.cpu.totalPercent
@@ -160,7 +166,7 @@ final class AppModel {
         case active
     }
 
-    private let settings: AppSettingsStore
+    let settings: AppSettingsStore
     private let fdaChecker: FullDiskAccessChecker
     private let loginController: any LaunchAtLoginControlling
     private let scanEngine: ScanEngine
@@ -178,22 +184,26 @@ final class AppModel {
         settings: AppSettingsStore = AppSettingsStore(),
         fdaChecker: FullDiskAccessChecker = FullDiskAccessChecker(),
         loginController: any LaunchAtLoginControlling = SystemLaunchAtLoginController(),
-        scanEngine: ScanEngine = ScanEngine(),
+        scanEngine: ScanEngine? = nil,
         operationLogStore: OperationLogStore = OperationLogStore(),
         metricsMonitor: MetricsMonitor = MetricsMonitor(),
         diskMapScanner: DiskMapScanner = DiskMapScanner(),
         appInventoryScanner: AppInventoryScanner = AppInventoryScanner(),
         runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
-        reclaimEngine: ReclaimEngine? = nil
+        reclaimEngine: ReclaimEngine? = nil,
+        historyStore: HistoryStore = HistoryStore()
     ) {
         self.settings = settings
         self.fdaChecker = fdaChecker
         self.loginController = loginController
-        self.scanEngine = scanEngine
+        self.scanEngine = scanEngine ?? ScanEngine(
+            probes: BuiltInProbes.all(projectFolders: { settings.projectArtifactFolders })
+        )
         self.operationLogStore = operationLogStore
         self.metricsMonitor = metricsMonitor
         self.diskMapScanner = diskMapScanner
         self.apps = AppsTabState(scanner: appInventoryScanner)
+        self.insights = InsightsState(historyStore: historyStore, settings: settings)
         self.runningBundleIDsProvider = runningBundleIDsProvider
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
             operationLog: operationLogStore,
@@ -221,6 +231,7 @@ final class AppModel {
 
         // Start lightweight background polling immediately if menu bar is configured to CPU load.
         updateMetricsPolling()
+        loadHistory()
     }
 
     nonisolated static func liveRunningBundleIDs() -> Set<String> {
@@ -254,7 +265,8 @@ final class AppModel {
                 iconHint: item.iconHint,
                 requiresAdmin: item.requiresAdmin,
                 lastModified: item.lastModified,
-                permissionErrorCount: item.permissionErrorCount
+                permissionErrorCount: item.permissionErrorCount,
+                alwaysMovesToTrash: item.alwaysMovesToTrash
             )
         }
         .sorted { $0.bytes > $1.bytes }
@@ -408,6 +420,7 @@ final class AppModel {
     func refreshStatus() {
         scanTask?.cancel()
         volume = VolumeSummary.current() ?? volume
+        checkLowSpaceAlert()
         fdaStatus = fdaChecker.check()
         launchAtLoginState = loginController.currentState()
 
@@ -440,6 +453,7 @@ final class AppModel {
                 if snapshot.isComplete {
                     self.lastScannedAt = snapshot.scannedAt
                     self.isScanning = false
+                    self.recordCompletedScan(snapshot)
                 }
             }
             if !Task.isCancelled {
@@ -473,7 +487,7 @@ final class AppModel {
             bytesFreedSoFar: 0
         )
 
-        let engine = reclaimEngine
+        let engine = reclaimEngine(for: itemsToClean)
         let options = ReclaimOptions(
             trashReviewItems: trashReviewItems,
             skipRunningApps: true

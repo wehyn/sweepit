@@ -68,6 +68,8 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
     public let requiresAdmin: Bool
     public let lastModified: Date?
     public let permissionErrorCount: Int
+    /// When `true`, `ReclaimEngine` moves this Review item to Trash even if "Trash review items" is off.
+    public let alwaysMovesToTrash: Bool
 
     public init(
         id: String,
@@ -82,7 +84,8 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
         iconHint: ScanIconHint,
         requiresAdmin: Bool = false,
         lastModified: Date? = nil,
-        permissionErrorCount: Int = 0
+        permissionErrorCount: Int = 0,
+        alwaysMovesToTrash: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -97,6 +100,7 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
         self.requiresAdmin = requiresAdmin
         self.lastModified = lastModified
         self.permissionErrorCount = max(0, permissionErrorCount)
+        self.alwaysMovesToTrash = alwaysMovesToTrash
     }
 
     public var isSelectable: Bool {

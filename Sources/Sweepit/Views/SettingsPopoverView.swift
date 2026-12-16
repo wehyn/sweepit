@@ -93,6 +93,10 @@ struct SettingsPopoverView: View {
 
             Divider()
 
+            SettingsInsightsSection(model: model)
+
+            Divider()
+
             Button {
                 model.openOperationLog()
             } label: {

@@ -6,6 +6,10 @@ public final class AppSettingsStore: @unchecked Sendable {
         static let menuBarMetric = "sweepit.menuBarMetric"
         static let trashReviewItems = "sweepit.trashReviewItems"
         static let dismissedFDABanner = "sweepit.dismissedFDABanner"
+        static let lowSpaceAlertEnabled = "sweepit.lowSpaceAlertEnabled"
+        static let lowSpaceThresholdGB = "sweepit.lowSpaceThresholdGB"
+        static let lowSpaceAlertLatched = "sweepit.lowSpaceAlertLatched"
+        static let projectArtifactFolders = "sweepit.projectArtifactFolders"
     }
 
     private let defaults: UserDefaults
@@ -43,5 +47,28 @@ public final class AppSettingsStore: @unchecked Sendable {
     public var dismissedFDABanner: Bool {
         get { defaults.bool(forKey: Key.dismissedFDABanner) }
         set { defaults.set(newValue, forKey: Key.dismissedFDABanner) }
+    }
+
+    /// Opt-in low-space notification. Off by default.
+    public var lowSpaceAlertEnabled: Bool {
+        get { defaults.bool(forKey: Key.lowSpaceAlertEnabled) }
+        set { defaults.set(newValue, forKey: Key.lowSpaceAlertEnabled) }
+    }
+
+    public var lowSpaceThreshold: LowSpaceThreshold {
+        get { LowSpaceThreshold(rawValue: defaults.integer(forKey: Key.lowSpaceThresholdGB)) ?? .gb20 }
+        set { defaults.set(newValue.rawValue, forKey: Key.lowSpaceThresholdGB) }
+    }
+
+    /// Persisted so a relaunch while still low on space does not notify again.
+    public var lowSpaceAlertLatched: Bool {
+        get { defaults.bool(forKey: Key.lowSpaceAlertLatched) }
+        set { defaults.set(newValue, forKey: Key.lowSpaceAlertLatched) }
+    }
+
+    /// Extra project folders scanned for build output, besides the default ones that exist.
+    public var projectArtifactFolders: [String] {
+        get { defaults.stringArray(forKey: Key.projectArtifactFolders) ?? [] }
+        set { defaults.set(newValue, forKey: Key.projectArtifactFolders) }
     }
 }
