@@ -2,7 +2,9 @@ import SwiftUI
 
 /// Non-blocking onboarding banner prompting the user to grant Full Disk Access for complete scans.
 struct FDAOnboardingBanner: View {
+    let isBundledApp: Bool
     let onOpenSettings: () -> Void
+    let onRevealApp: () -> Void
     let onRecheck: () -> Void
     let onDismiss: () -> Void
 
@@ -21,7 +23,9 @@ struct FDAOnboardingBanner: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Full Disk Access needed for deep scans")
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text("Grant access in System Settings so Sweepit can inspect caches, logs, and protected app folders.")
+                    Text(isBundledApp
+                         ? "Open System Settings, then click + (or drag Sweepit.app in) to enable access."
+                         : "Run as Sweepit.app, then click + in Full Disk Access to add it.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -38,11 +42,17 @@ struct FDAOnboardingBanner: View {
                 .help("Dismiss for now")
             }
 
-            HStack(spacing: 8) {
-                Button("Open System Settings", action: onOpenSettings)
+            HStack(spacing: 7) {
+                Button("Open Settings", action: onOpenSettings)
                     .buttonStyle(.borderedProminent)
                     .tint(SweepitColor.review)
                     .controlSize(.small)
+
+                if isBundledApp {
+                    Button("Reveal app", action: onRevealApp)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
 
                 Button("Re-check", action: onRecheck)
                     .buttonStyle(.bordered)

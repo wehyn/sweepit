@@ -28,9 +28,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>0.2.0</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>LSUIElement</key>
@@ -41,4 +41,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "Built $APP_DIR"
+# Ad-hoc sign with a stable bundle identifier so macOS TCC / Full Disk Access accepts Sweepit.app.
+codesign --force --deep --sign - --identifier com.wehyn.sweepit "$APP_DIR"
+
+echo "Built and signed $APP_DIR"

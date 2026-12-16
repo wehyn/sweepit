@@ -1,0 +1,164 @@
+import Foundation
+
+public enum ScanCategory: String, Codable, Sendable, CaseIterable {
+    case developer
+    case caches
+    case logs
+    case trash
+    case downloads
+    case system
+}
+
+public enum ScanIconHint: String, Codable, Sendable {
+    case xcode
+    case terminal
+    case chrome
+    case spotify
+    case discord
+    case cache
+    case trash
+    case console
+    case installer
+    case backup
+    case timeMachine
+    case folder
+}
+
+/// A single inspectable sub-entry inside a grouped `ScanItem` (e.g. one app cache folder or one `.dmg` installer).
+public struct ScanChildItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let bundleIdentifierHint: String?
+    public let path: String
+    public let bytes: Int64
+    public let itemCount: Int
+    public let lastModified: Date?
+
+    public init(
+        id: String,
+        title: String,
+        bundleIdentifierHint: String? = nil,
+        path: String,
+        bytes: Int64,
+        itemCount: Int = 1,
+        lastModified: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.bundleIdentifierHint = bundleIdentifierHint
+        self.path = path
+        self.bytes = max(0, bytes)
+        self.itemCount = max(0, itemCount)
+        self.lastModified = lastModified
+    }
+}
+
+/// A single cleanable or informational storage finding produced by a probe.
+public struct ScanItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let risk: RiskTier
+    public let category: ScanCategory
+    public let bytes: Int64
+    public let itemCount: Int
+    public let targetPaths: [String]
+    public let children: [ScanChildItem]
+    public let iconHint: ScanIconHint
+    public let requiresAdmin: Bool
+    public let lastModified: Date?
+    public let permissionErrorCount: Int
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String,
+        risk: RiskTier,
+        category: ScanCategory,
+        bytes: Int64,
+        itemCount: Int,
+        targetPaths: [String],
+        children: [ScanChildItem] = [],
+        iconHint: ScanIconHint,
+        requiresAdmin: Bool = false,
+        lastModified: Date? = nil,
+        permissionErrorCount: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.risk = risk
+        self.category = category
+        self.bytes = max(0, bytes)
+        self.itemCount = max(0, itemCount)
+        self.targetPaths = targetPaths
+        self.children = children
+        self.iconHint = iconHint
+        self.requiresAdmin = requiresAdmin
+        self.lastModified = lastModified
+        self.permissionErrorCount = max(0, permissionErrorCount)
+    }
+
+    public var isSelectable: Bool {
+        risk != .manual && bytes > 0
+    }
+}
+
+/// Incremental or completed scan snapshot emitted by `ScanEngine`.
+public struct ScanSnapshot: Equatable, Sendable {
+    public let items: [ScanItem]
+    public let completedProbes: Int
+    public let totalProbes: Int
+    public let isComplete: Bool
+    public let scannedAt: Date
+    public let durationSeconds: TimeInterval
+
+    public init(
+        items: [ScanItem],
+        completedProbes: Int,
+        totalProbes: Int,
+        isComplete: Bool,
+        scannedAt: Date = Date(),
+        durationSeconds: TimeInterval = 0
+    ) {
+        self.items = items
+        self.completedProbes = completedProbes
+        self.totalProbes = totalProbes
+        self.isComplete = isComplete
+        self.scannedAt = scannedAt
+        self.durationSeconds = durationSeconds
+    }
+
+    public func items(for risk: RiskTier) -> [ScanItem] {
+        items
+            .filter { $0.risk == risk }
+            .sorted { lhs, rhs in
+                if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
+                return lhs.title < rhs.title
+            }
+    }
+
+    public var safeBytes: Int64 {
+        items.filter { $0.risk == .safe }.reduce(0) { $0 + $1.bytes }
+    }
+
+    public var reviewBytes: Int64 {
+        items.filter { $0.risk == .review }.reduce(0) { $0 + $1.bytes }
+    }
+
+    public var manualBytes: Int64 {
+        items.filter { $0.risk == .manual }.reduce(0) { $0 + $1.bytes }
+    }
+
+    public var reclaimableBytes: Int64 {
+        safeBytes + reviewBytes
+    }
+
+    public var cleanableItemCount: Int {
+        items.filter { $0.risk != .manual }.count
+    }
+
+    public var totalPermissionErrors: Int {
+        items.reduce(0) { $0 + $1.permissionErrorCount }
+    }
+}

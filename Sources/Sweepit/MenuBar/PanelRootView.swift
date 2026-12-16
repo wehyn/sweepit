@@ -13,7 +13,9 @@ struct PanelRootView: View {
             VStack(spacing: SweepitTokens.stackGap) {
                 if model.shouldShowFDABanner {
                     FDAOnboardingBanner(
+                        isBundledApp: model.isBundledApp,
                         onOpenSettings: { model.openFullDiskAccessSettings() },
+                        onRevealApp: { model.revealAppBundleInFinder() },
                         onRecheck: { model.recheckFullDiskAccess() },
                         onDismiss: { model.dismissedFDABanner = true }
                     )
@@ -38,7 +40,7 @@ struct PanelRootView: View {
         .background(.ultraThinMaterial)
         .background(keyboardShortcuts)
         .onAppear {
-            model.refreshStatus()
+            model.startScanIfNeeded()
         }
     }
 
