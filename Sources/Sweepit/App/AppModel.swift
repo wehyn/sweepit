@@ -41,20 +41,40 @@ enum ExploreSubtab: String, CaseIterable, Identifiable {
     }
 }
 
+enum SelectionState: Equatable {
+    case none
+    case partial
+    case all
+}
+
 @MainActor
 @Observable
 final class AppModel {
     var selectedTab: SweepitTab = .clean
     var exploreSubtab: ExploreSubtab = .diskMap
     var isShowingSettings = false
+    var isShowingPlanPreview = false
     var isTrendExpanded = false
+
     var isScanning = false
+    var completedProbes = 0
+    var totalProbes = 0
     var lastScannedAt: Date?
+    var scanDurationSeconds: TimeInterval = 0
 
     var volume: VolumeSummary
     var fdaStatus: FullDiskAccessStatus
     var launchAtLoginState: LaunchAtLoginState
     var launchAtLoginError: String?
+
+    var scanSnapshot: ScanSnapshot
+    /// Selected top-level items (used for leaf items without children).
+    var selectedItemIDs: Set<String> = []
+    /// Selected child IDs (used for expandable items that have `children`).
+    var selectedChildIDs: Set<String> = []
+    /// Expanded parent item IDs in the Clean list.
+    var expandedItemIDs: Set<String> = []
+    private var hasInitializedSelection = false
 
     var menuBarMetric: MenuBarMetric {
         didSet { settings.menuBarMetric = menuBarMetric }
@@ -68,23 +88,25 @@ final class AppModel {
         didSet { settings.dismissedFDABanner = dismissedFDABanner }
     }
 
-    // Populated by Milestone 2 (Scan) and Milestone 4 (Live).
-    var reclaimableSafeBytes: Int64 = 0
-    var reclaimableReviewBytes: Int64 = 0
+    // Populated by Milestone 4 (Live).
     var liveCPUPercent: Double?
 
     private let settings: AppSettingsStore
     private let fdaChecker: FullDiskAccessChecker
     private let loginController: any LaunchAtLoginControlling
+    private let scanEngine: ScanEngine
+    private var scanTask: Task<Void, Never>?
 
     init(
         settings: AppSettingsStore = AppSettingsStore(),
         fdaChecker: FullDiskAccessChecker = FullDiskAccessChecker(),
-        loginController: any LaunchAtLoginControlling = SystemLaunchAtLoginController()
+        loginController: any LaunchAtLoginControlling = SystemLaunchAtLoginController(),
+        scanEngine: ScanEngine = ScanEngine()
     ) {
         self.settings = settings
         self.fdaChecker = fdaChecker
         self.loginController = loginController
+        self.scanEngine = scanEngine
 
         self.menuBarMetric = settings.menuBarMetric
         self.trashReviewItems = settings.trashReviewItems
@@ -98,10 +120,59 @@ final class AppModel {
         )
         self.fdaStatus = fdaChecker.check()
         self.launchAtLoginState = loginController.currentState()
+        self.scanSnapshot = ScanSnapshot(items: [], completedProbes: 0, totalProbes: 0, isComplete: false)
     }
 
-    var totalReclaimableBytes: Int64 {
-        reclaimableSafeBytes + reclaimableReviewBytes
+    var reclaimableSafeBytes: Int64 { scanSnapshot.safeBytes }
+    var reclaimableReviewBytes: Int64 { scanSnapshot.reviewBytes }
+    var totalReclaimableBytes: Int64 { scanSnapshot.reclaimableBytes }
+
+    /// Exact selected `ScanItem` slices (trimmed to only the checked children when partially selected).
+    var selectedItems: [ScanItem] {
+        scanSnapshot.items.compactMap { item -> ScanItem? in
+            guard item.isSelectable else { return nil }
+            if item.children.isEmpty {
+                return selectedItemIDs.contains(item.id) ? item : nil
+            }
+            let pickedChildren = item.children.filter { selectedChildIDs.contains($0.id) }
+            guard !pickedChildren.isEmpty else { return nil }
+            let pickedBytes = pickedChildren.reduce(0) { $0 + $1.bytes }
+            return ScanItem(
+                id: item.id,
+                title: item.title,
+                subtitle: item.subtitle,
+                risk: item.risk,
+                category: item.category,
+                bytes: pickedBytes,
+                itemCount: pickedChildren.count,
+                targetPaths: pickedChildren.map(\.path),
+                children: pickedChildren,
+                iconHint: item.iconHint,
+                requiresAdmin: item.requiresAdmin,
+                lastModified: item.lastModified,
+                permissionErrorCount: item.permissionErrorCount
+            )
+        }
+        .sorted { $0.bytes > $1.bytes }
+    }
+
+    var selectedBytes: Int64 {
+        selectedItems.reduce(0) { $0 + $1.bytes }
+    }
+
+    var selectedLeafCount: Int {
+        selectedItems.reduce(0) { total, item in
+            total + (item.children.isEmpty ? 1 : item.children.count)
+        }
+    }
+
+    var isOnlySafeSelected: Bool {
+        let safeItems = scanSnapshot.items(for: .safe).filter(\.isSelectable)
+        let reviewItems = scanSnapshot.items(for: .review).filter(\.isSelectable)
+        guard !safeItems.isEmpty else { return false }
+        let allSafePicked = safeItems.allSatisfy { selectionState(for: $0) == .all }
+        let noReviewPicked = reviewItems.allSatisfy { selectionState(for: $0) == .none }
+        return allSafePicked && noReviewPicked
     }
 
     var shouldShowFDABanner: Bool {
@@ -115,7 +186,7 @@ final class AppModel {
         case .reclaimable:
             totalReclaimableBytes > 0
                 ? ByteFormatting.compactMenuBar(from: totalReclaimableBytes)
-                : "—"
+                : (isScanning ? "…" : "0 GB")
         case .cpuLoad:
             if let cpu = liveCPUPercent {
                 "\(Int(cpu.rounded()))%"
@@ -139,29 +210,163 @@ final class AppModel {
 
     var scanStatusText: String {
         if isScanning {
-            return "Refreshing disk…"
+            if totalProbes > 0 {
+                return "Scanning \(completedProbes)/\(totalProbes)…"
+            }
+            return "Scanning…"
         }
         guard let lastScannedAt else {
             return "Ready to scan"
         }
         let elapsed = Date().timeIntervalSince(lastScannedAt)
         if elapsed < 60 {
-            return "Updated just now"
+            return "Scanned just now"
         }
         let minutes = Int(elapsed / 60)
-        return "Updated \(minutes)m ago"
+        return "Scanned \(minutes)m ago"
+    }
+
+    func startScanIfNeeded() {
+        if lastScannedAt == nil && !isScanning {
+            refreshStatus()
+        }
     }
 
     func refreshStatus() {
-        isScanning = true
+        scanTask?.cancel()
         volume = VolumeSummary.current() ?? volume
         fdaStatus = fdaChecker.check()
         launchAtLoginState = loginController.currentState()
-        lastScannedAt = Date()
 
-        Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            isScanning = false
+        isScanning = true
+        completedProbes = 0
+
+        let engine = scanEngine
+        scanTask = Task {
+            for await snapshot in engine.scanStream() {
+                if Task.isCancelled { return }
+                self.scanSnapshot = snapshot
+                self.completedProbes = snapshot.completedProbes
+                self.totalProbes = snapshot.totalProbes
+                self.scanDurationSeconds = snapshot.durationSeconds
+
+                if !self.hasInitializedSelection {
+                    for item in snapshot.items where item.risk == .safe && item.isSelectable {
+                        self.selectAll(of: item)
+                    }
+                    if snapshot.isComplete {
+                        self.hasInitializedSelection = true
+                    }
+                } else {
+                    let validLeafIDs = Set(snapshot.items.filter { $0.isSelectable && $0.children.isEmpty }.map(\.id))
+                    let validChildIDs = Set(snapshot.items.filter(\.isSelectable).flatMap { $0.children.map(\.id) })
+                    self.selectedItemIDs.formIntersection(validLeafIDs)
+                    self.selectedChildIDs.formIntersection(validChildIDs)
+                }
+
+                if snapshot.isComplete {
+                    self.lastScannedAt = snapshot.scannedAt
+                    self.isScanning = false
+                }
+            }
+            if !Task.isCancelled {
+                self.isScanning = false
+            }
+        }
+    }
+
+    func selectionState(for item: ScanItem) -> SelectionState {
+        guard item.isSelectable else { return .none }
+        if item.children.isEmpty {
+            return selectedItemIDs.contains(item.id) ? .all : .none
+        }
+        let count = item.children.count { selectedChildIDs.contains($0.id) }
+        if count == 0 { return .none }
+        if count == item.children.count { return .all }
+        return .partial
+    }
+
+    func selectedBytes(for item: ScanItem) -> Int64 {
+        if item.children.isEmpty {
+            return selectedItemIDs.contains(item.id) ? item.bytes : 0
+        }
+        return item.children
+            .filter { selectedChildIDs.contains($0.id) }
+            .reduce(0) { $0 + $1.bytes }
+    }
+
+    func toggleSelection(for item: ScanItem) {
+        guard item.isSelectable else { return }
+        hasInitializedSelection = true
+        if selectionState(for: item) == .all {
+            deselectAll(of: item)
+        } else {
+            selectAll(of: item)
+        }
+    }
+
+    func toggleChildSelection(_ child: ScanChildItem) {
+        hasInitializedSelection = true
+        if selectedChildIDs.contains(child.id) {
+            selectedChildIDs.remove(child.id)
+        } else {
+            selectedChildIDs.insert(child.id)
+        }
+    }
+
+    func toggleExpanded(for item: ScanItem) {
+        guard !item.children.isEmpty else { return }
+        if expandedItemIDs.contains(item.id) {
+            expandedItemIDs.remove(item.id)
+        } else {
+            expandedItemIDs.insert(item.id)
+        }
+    }
+
+    func isAllSelected(in risk: RiskTier) -> Bool {
+        let items = scanSnapshot.items(for: risk).filter(\.isSelectable)
+        guard !items.isEmpty else { return false }
+        return items.allSatisfy { selectionState(for: $0) == .all }
+    }
+
+    func toggleAll(in risk: RiskTier) {
+        hasInitializedSelection = true
+        let items = scanSnapshot.items(for: risk).filter(\.isSelectable)
+        let shouldDeselect = isAllSelected(in: risk)
+        for item in items {
+            if shouldDeselect {
+                deselectAll(of: item)
+            } else {
+                selectAll(of: item)
+            }
+        }
+    }
+
+    func toggleSafeVsAllPreset() {
+        hasInitializedSelection = true
+        let safeItems = scanSnapshot.items(for: .safe).filter(\.isSelectable)
+        let reviewItems = scanSnapshot.items(for: .review).filter(\.isSelectable)
+
+        if isOnlySafeSelected {
+            for item in safeItems + reviewItems { selectAll(of: item) }
+        } else {
+            for item in safeItems { selectAll(of: item) }
+            for item in reviewItems { deselectAll(of: item) }
+        }
+    }
+
+    func revealPathInFinder(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func revealInFinder(_ item: ScanItem) {
+        if item.children.isEmpty, let firstPath = item.targetPaths.first {
+            revealPathInFinder(firstPath)
+        } else if let firstChildPath = item.children.first?.path {
+            // Reveal the parent folder containing the cache children.
+            let parent = (firstChildPath as NSString).deletingLastPathComponent
+            revealPathInFinder(parent)
         }
     }
 
@@ -169,11 +374,20 @@ final class AppModel {
         fdaStatus = fdaChecker.check()
         if fdaStatus == .granted {
             dismissedFDABanner = false
+            refreshStatus()
         }
+    }
+
+    var isBundledApp: Bool {
+        Bundle.main.bundleURL.pathExtension == "app"
     }
 
     func openFullDiskAccessSettings() {
         NSWorkspace.shared.open(FullDiskAccessChecker.systemSettingsURL)
+    }
+
+    func revealAppBundleInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -183,6 +397,26 @@ final class AppModel {
             launchAtLoginState = loginController.currentState()
         } catch {
             launchAtLoginError = error.localizedDescription
+        }
+    }
+
+    private func selectAll(of item: ScanItem) {
+        if item.children.isEmpty {
+            selectedItemIDs.insert(item.id)
+        } else {
+            for child in item.children {
+                selectedChildIDs.insert(child.id)
+            }
+        }
+    }
+
+    private func deselectAll(of item: ScanItem) {
+        if item.children.isEmpty {
+            selectedItemIDs.remove(item.id)
+        } else {
+            for child in item.children {
+                selectedChildIDs.remove(child.id)
+            }
         }
     }
 }
