@@ -9,6 +9,21 @@ enum ScanIconProvider {
     private static var bundleIconCache: [String: NSImage] = [:]
     private static var bundleNameCache: [String: String] = [:]
     private static var processIconCache: [String: NSImage] = [:]
+    private static var fileIconCache: [String: NSImage] = [:]
+
+    /// Resolves and caches a real macOS Finder icon for any filesystem path (folders, apps, files).
+    static func fileIcon(forPath path: String) -> NSImage {
+        let key = DiskTreeNode.standardizedPath(path)
+        if let cached = fileIconCache[key] {
+            return cached
+        }
+        let icon = NSWorkspace.shared.icon(forFile: key)
+        if fileIconCache.count > 256 {
+            fileIconCache.removeAll(keepingCapacity: true)
+        }
+        fileIconCache[key] = icon
+        return icon
+    }
 
     /// Resolves a real macOS app or executable icon for a running process path, cached for live polling.
     static func processIcon(executablePath: String?) -> NSImage? {

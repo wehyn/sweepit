@@ -28,11 +28,6 @@ public struct WalkSummary: Equatable, Sendable {
 
 /// Fast, symlink-safe, hard-link-aware directory sizer using allocated disk blocks.
 public struct DirectoryWalker: Sendable {
-    private struct FileIdentity: Hashable {
-        let device: UInt64
-        let inode: UInt64
-    }
-
     public init() {}
 
     /// Recursively measures allocated disk space under `rootPath` without following symlinks.
@@ -52,16 +47,14 @@ public struct DirectoryWalker: Sendable {
         allowedExtensions: Set<String>? = nil,
         collectMatchedPaths: Bool = false
     ) throws -> WalkSummary {
-        let fm = FileManager.default
         let standardizedRoot = (rootPath as NSString).standardizingPath
 
-        var rootStat = stat()
-        guard lstat(standardizedRoot, &rootStat) == 0 else {
-            let err = errno
-            if err == EACCES || err == EPERM {
-                return WalkSummary(permissionErrorCount: 1)
-            }
-            return .empty
+        let rootStat: stat
+        switch POSIXWalk.lstatEntry(standardizedRoot) {
+        case let .success(st):
+            rootStat = st
+        case let .failure(failure):
+            return failure.isPermissionDenied ? WalkSummary(permissionErrorCount: 1) : .empty
         }
 
         // Never follow a symlink at the root.
@@ -69,7 +62,7 @@ public struct DirectoryWalker: Sendable {
             return .empty
         }
 
-        var seenHardLinks = Set<FileIdentity>()
+        var seenHardLinks = Set<POSIXWalk.FileIdentity>()
         var totalBytes: Int64 = 0
         var totalCount = 0
         var newestDate: Date?
@@ -86,7 +79,7 @@ public struct DirectoryWalker: Sendable {
                 cutoffDate: cutoffDate,
                 allowedExtensions: allowedExtensions
             ) {
-                totalBytes = allocatedBytes(from: rootStat)
+                totalBytes = POSIXWalk.allocatedBytes(from: rootStat)
                 totalCount = 1
                 newestDate = mtime
                 if collectMatchedPaths {
@@ -112,43 +105,25 @@ public struct DirectoryWalker: Sendable {
                 try Task.checkCancellation()
             }
 
-            guard let dir = opendir(dirPath) else {
-                let err = errno
-                if err == EACCES || err == EPERM {
-                    permissionErrors += 1
-                }
-                continue
-            }
-            defer { closedir(dir) }
-
-            while let entryPtr = readdir(dir) {
-                let name = withUnsafePointer(to: entryPtr.pointee.d_name) { ptr in
-                    ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN)) {
-                        String(cString: $0)
-                    }
-                }
-                if name == "." || name == ".." {
-                    continue
-                }
-
-                let childPath = dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)"
+            let openFailure = try POSIXWalk.forEachEntry(in: dirPath) { name in
+                let childPath = POSIXWalk.childPath(dirPath, name)
                 if !excludedPaths.isEmpty && excludedPaths.contains(childPath) {
-                    continue
+                    return
                 }
 
-                var st = stat()
-                guard lstat(childPath, &st) == 0 else {
-                    let err = errno
-                    if err == EACCES || err == EPERM {
-                        permissionErrors += 1
-                    }
-                    continue
+                let st: stat
+                switch POSIXWalk.lstatEntry(childPath) {
+                case let .success(value):
+                    st = value
+                case let .failure(failure):
+                    if failure.isPermissionDenied { permissionErrors += 1 }
+                    return
                 }
 
                 let modeType = st.st_mode & S_IFMT
                 if modeType == S_IFLNK {
                     // Never follow symlinks when sizing or scanning.
-                    continue
+                    return
                 }
 
                 if modeType == S_IFDIR {
@@ -168,7 +143,7 @@ public struct DirectoryWalker: Sendable {
                                 }
                             }
                         }
-                        continue
+                        return
                     }
                     stack.append((childPath, depth + 1))
                 } else if modeType == S_IFREG {
@@ -180,21 +155,15 @@ public struct DirectoryWalker: Sendable {
                         cutoffDate: cutoffDate,
                         allowedExtensions: allowedExtensions
                     ) else {
-                        continue
+                        return
                     }
 
                     // Deduplicate hard-linked files (common in pnpm stores).
-                    if st.st_nlink > 1 {
-                        let identity = FileIdentity(
-                            device: UInt64(bitPattern: Int64(st.st_dev)),
-                            inode: st.st_ino
-                        )
-                        if !seenHardLinks.insert(identity).inserted {
-                            continue
-                        }
+                    if st.st_nlink > 1 && !seenHardLinks.insert(POSIXWalk.FileIdentity(st)).inserted {
+                        return
                     }
 
-                    totalBytes += allocatedBytes(from: st)
+                    totalBytes += POSIXWalk.allocatedBytes(from: st)
                     totalCount += 1
                     newestDate = newer(newestDate, mtime)
                     if collectMatchedPaths {
@@ -202,10 +171,11 @@ public struct DirectoryWalker: Sendable {
                     }
                 }
             }
+            if let openFailure, openFailure.isPermissionDenied {
+                permissionErrors += 1
+            }
         }
 
-        // Count direct top-level children for nicer summaries when fm is available.
-        _ = fm
         return WalkSummary(
             allocatedBytes: totalBytes,
             itemCount: totalCount,
@@ -213,15 +183,6 @@ public struct DirectoryWalker: Sendable {
             permissionErrorCount: permissionErrors,
             matchedPaths: matched
         )
-    }
-
-    private func allocatedBytes(from st: stat) -> Int64 {
-        // st_blocks is measured in 512-byte blocks on Darwin/macOS.
-        let blocksBytes = Int64(st.st_blocks) * 512
-        if blocksBytes > 0 {
-            return blocksBytes
-        }
-        return max(0, st.st_size)
     }
 
     private func modificationDate(from st: stat) -> Date {

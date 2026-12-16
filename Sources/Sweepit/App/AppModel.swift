@@ -51,9 +51,16 @@ enum SelectionState: Equatable {
 @Observable
 final class AppModel {
     var selectedTab: SweepitTab = .clean {
-        didSet { updateMetricsPolling() }
+        didSet {
+            updateMetricsPolling()
+            startDiskMapScanIfNeeded()
+        }
     }
-    var exploreSubtab: ExploreSubtab = .diskMap
+    var exploreSubtab: ExploreSubtab = .diskMap {
+        didSet {
+            startDiskMapScanIfNeeded()
+        }
+    }
     var isShowingSettings = false {
         didSet {
             if isShowingSettings && liveSnapshot == nil && activePollingMode == .paused {
@@ -82,7 +89,9 @@ final class AppModel {
     var launchAtLoginState: LaunchAtLoginState
     var launchAtLoginError: String?
 
-    var scanSnapshot: ScanSnapshot
+    var scanSnapshot: ScanSnapshot {
+        didSet { diskReclaimIndex = DiskReclaimIndex(snapshot: scanSnapshot) }
+    }
     /// Selected top-level items (used for leaf items without children).
     var selectedItemIDs: Set<String> = []
     /// Selected child IDs (used for expandable items that have `children`).
@@ -116,6 +125,24 @@ final class AppModel {
     var diskWriteHistory: [Double] = []
     private(set) var isPanelVisible = false
 
+    // Disk Map (Milestone 5). Read-only: it only inspects, reveals, or edits the Clean selection.
+    // Mutated only by the methods in AppModel+DiskMap.swift.
+    var diskMapRootPath: String
+    var diskMapSnapshot: DiskMapSnapshot?
+    var isScanningDiskMap = false
+    /// Folder currently being scanned on demand after a drill-down, if any.
+    var loadingDiskMapPath: String?
+    /// Breadcrumb paths from the root to the folder being shown.
+    var diskMapDrillStack: [String]
+    var selectedDiskNode: DiskTreeNode?
+    var hoveredDiskNode: DiskTreeNode?
+    private(set) var diskReclaimIndex = DiskReclaimIndex.empty
+    /// Subtrees scanned on drill-down, keyed by path; consulted before the root snapshot.
+    var diskMapLoadedSubtrees: [String: DiskTreeNode] = [:]
+    let diskMapScanner: DiskMapScanner
+    var diskMapTask: Task<Void, Never>?
+    var diskMapDrillTask: Task<Void, Never>?
+
     var liveCPUPercent: Double? {
         liveSnapshot?.cpu.totalPercent
     }
@@ -147,6 +174,7 @@ final class AppModel {
         scanEngine: ScanEngine = ScanEngine(),
         operationLogStore: OperationLogStore = OperationLogStore(),
         metricsMonitor: MetricsMonitor = MetricsMonitor(),
+        diskMapScanner: DiskMapScanner = DiskMapScanner(),
         runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
         reclaimEngine: ReclaimEngine? = nil
     ) {
@@ -156,6 +184,7 @@ final class AppModel {
         self.scanEngine = scanEngine
         self.operationLogStore = operationLogStore
         self.metricsMonitor = metricsMonitor
+        self.diskMapScanner = diskMapScanner
         self.runningBundleIDsProvider = runningBundleIDsProvider
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
             operationLog: operationLogStore,
@@ -165,6 +194,10 @@ final class AppModel {
         self.menuBarMetric = settings.menuBarMetric
         self.trashReviewItems = settings.trashReviewItems
         self.dismissedFDABanner = settings.dismissedFDABanner
+
+        let initialDiskMapRoot = DiskTreeNode.standardizedPath(NSHomeDirectory())
+        self.diskMapRootPath = initialDiskMapRoot
+        self.diskMapDrillStack = [initialDiskMapRoot]
 
         self.volume = VolumeSummary.current() ?? VolumeSummary(
             name: "Macintosh HD",

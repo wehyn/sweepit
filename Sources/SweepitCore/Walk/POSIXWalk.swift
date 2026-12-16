@@ -1,0 +1,54 @@
+import Darwin
+
+/// Low-level helpers shared by `DirectoryWalker` and `DiskMapScanner`.
+enum POSIXWalk {
+    /// Device + inode pair identifying a file regardless of how many hard links point at it.
+    struct FileIdentity: Hashable, Sendable {
+        let device: UInt64
+        let inode: UInt64
+
+        init(_ st: stat) {
+            device = UInt64(bitPattern: Int64(st.st_dev))
+            inode = st.st_ino
+        }
+    }
+
+    /// Allocated on-disk size (`st_blocks` is in 512-byte units on Darwin), falling back to logical size.
+    static func allocatedBytes(from st: stat) -> Int64 {
+        let blocksBytes = Int64(st.st_blocks) * 512
+        return blocksBytes > 0 ? blocksBytes : max(0, st.st_size)
+    }
+
+    /// `lstat` that never follows symlinks. Returns the `errno` on failure.
+    static func lstatEntry(_ path: String) -> Result<stat, POSIXFailure> {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return .failure(POSIXFailure(code: errno)) }
+        return .success(st)
+    }
+
+    /// Calls `body` with every entry name of `dirPath` except `.` and `..`.
+    /// Returns `nil` on success or the `opendir` failure.
+    @discardableResult
+    static func forEachEntry(in dirPath: String, _ body: (String) throws -> Void) rethrows -> POSIXFailure? {
+        guard let dir = opendir(dirPath) else { return POSIXFailure(code: errno) }
+        defer { closedir(dir) }
+        while let entry = readdir(dir) {
+            let name = withUnsafePointer(to: entry.pointee.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN)) { String(cString: $0) }
+            }
+            if name == "." || name == ".." { continue }
+            try body(name)
+        }
+        return nil
+    }
+
+    static func childPath(_ parent: String, _ name: String) -> String {
+        parent == "/" ? "/\(name)" : "\(parent)/\(name)"
+    }
+}
+
+struct POSIXFailure: Error {
+    let code: Int32
+
+    var isPermissionDenied: Bool { code == EACCES || code == EPERM }
+}
