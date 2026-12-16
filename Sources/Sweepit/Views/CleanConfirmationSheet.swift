@@ -2,6 +2,23 @@ import AppKit
 import SweepitCore
 import SwiftUI
 
+/// Wording and an optional per-path picker for non-Clean uses of the sheet (Explore → Apps).
+struct ConfirmationContext {
+    /// Every candidate path, ticked or not; `items` holds only the ticked ones.
+    struct PathPicker {
+        let candidates: [ScanChildItem]
+        let lockedPaths: Set<String>
+        let onToggle: (ScanChildItem) -> Void
+    }
+
+    let title: String
+    let subtitle: String
+    let confirmVerb: String
+    let progressVerb: String
+    let footnote: String
+    var pathPicker: PathPicker?
+}
+
 /// Confirmation sheet showing exact targets, risk badges, running-app warnings,
 /// and live cleaning progress before executing the single validated delete path.
 struct CleanConfirmationSheet: View {
@@ -10,6 +27,7 @@ struct CleanConfirmationSheet: View {
     let runningAppConflicts: [RunningAppConflict]
     let isCleaning: Bool
     let progress: ReclaimProgress?
+    var context: ConfirmationContext?
     let onCancel: () -> Void
     let onConfirm: () -> Void
 
@@ -34,9 +52,9 @@ struct CleanConfirmationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Confirm clean · \(ByteFormatting.string(from: totalBytes))")
+                Text("\(context?.title ?? "Confirm clean") · \(ByteFormatting.string(from: totalBytes))")
                     .font(.system(size: 15, weight: .semibold))
-                Text(subtitleText)
+                Text(context?.subtitle ?? subtitleText)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -48,12 +66,22 @@ struct CleanConfirmationSheet: View {
 
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        if index > 0 {
-                            Divider()
-                                .padding(.leading, 10)
+                    if let picker = context?.pathPicker {
+                        ForEach(Array(picker.candidates.enumerated()), id: \.element.id) { index, child in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, 10)
+                            }
+                            pathPickerRow(child, picker: picker)
                         }
-                        itemRow(item)
+                    } else {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, 10)
+                            }
+                            itemRow(item)
+                        }
                     }
                 }
             }
@@ -102,7 +130,7 @@ struct CleanConfirmationSheet: View {
                 .buttonStyle(.borderedProminent)
                 .tint(SweepitColor.safeButton)
                 .controlSize(.regular)
-                .disabled(isCleaning || items.isEmpty)
+                .disabled(isCleaning || items.isEmpty || totalTargetCount == 0)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -210,10 +238,61 @@ struct CleanConfirmationSheet: View {
         .padding(.vertical, 8)
     }
 
+    private var totalTargetCount: Int {
+        items.reduce(0) { $0 + $1.targetPaths.count }
+    }
+
+    private var selectedPaths: Set<String> {
+        Set(items.flatMap(\.targetPaths))
+    }
+
+    private func pathPickerRow(_ child: ScanChildItem, picker: ConfirmationContext.PathPicker) -> some View {
+        let isLocked = picker.lockedPaths.contains(child.path)
+        let isSelected = isLocked || selectedPaths.contains(child.path)
+
+        return HStack(alignment: .top, spacing: 8) {
+            Button {
+                picker.onToggle(child)
+            } label: {
+                Image(systemName: isLocked ? "lock.square.fill" : (isSelected ? "checkmark.square.fill" : "square"))
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(isSelected ? SweepitColor.review : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(isLocked || isCleaning)
+            .help(isLocked ? "The app itself is always removed" : (isSelected ? "Keep this item" : "Remove this item"))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(child.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                Text(abbreviatedPath(child.path))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(ByteFormatting.adaptive(from: child.bytes))
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(isSelected ? .primary : .secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !isLocked && !isCleaning {
+                picker.onToggle(child)
+            }
+        }
+    }
+
     private var cleaningProgressBar: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(progress?.currentItemTitle.isEmpty == false ? "Cleaning \(progress!.currentItemTitle)…" : "Finishing up…")
+                Text(progress?.currentItemTitle.isEmpty == false ? "\(context == nil ? "Cleaning" : "Processing") \(progress!.currentItemTitle)…" : "Finishing up…")
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
                 Spacer()
@@ -243,9 +322,9 @@ struct CleanConfirmationSheet: View {
             Image(systemName: "checkmark.shield.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(SweepitColor.safe)
-            Text(hasAdminItems
+            Text(context?.footnote ?? (hasAdminItems
                  ? "Every path is verified before removal. Protected roots & symlinks are blocked. Admin items prompt once."
-                 : "Every path is verified before removal. Protected roots & symlinks are blocked and all runs are logged.")
+                 : "Every path is verified before removal. Protected roots & symlinks are blocked and all runs are logged."))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -254,9 +333,9 @@ struct CleanConfirmationSheet: View {
 
     private var primaryButtonTitle: String {
         if isCleaning {
-            return "Freeing…"
+            return context?.progressVerb ?? "Freeing…"
         }
-        return "Free \(ByteFormatting.string(from: totalBytes))"
+        return "\(context?.confirmVerb ?? "Free") \(ByteFormatting.string(from: totalBytes))"
     }
 
     private var subtitleText: String {

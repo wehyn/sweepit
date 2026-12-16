@@ -54,11 +54,13 @@ final class AppModel {
         didSet {
             updateMetricsPolling()
             startDiskMapScanIfNeeded()
+            startAppsInventoryIfNeeded()
         }
     }
     var exploreSubtab: ExploreSubtab = .diskMap {
         didSet {
             startDiskMapScanIfNeeded()
+            startAppsInventoryIfNeeded()
         }
     }
     var isShowingSettings = false {
@@ -145,6 +147,9 @@ final class AppModel {
     /// Background scans of folders one level below the one being shown, keyed by path.
     @ObservationIgnored var diskMapPrefetchTasks: [String: Task<DiskTreeNode?, Never>] = [:]
 
+    // Apps (Milestone 6). State and actions live in AppModel+Apps.swift.
+    let apps: AppsTabState
+
     var liveCPUPercent: Double? {
         liveSnapshot?.cpu.totalPercent
     }
@@ -159,10 +164,10 @@ final class AppModel {
     private let fdaChecker: FullDiskAccessChecker
     private let loginController: any LaunchAtLoginControlling
     private let scanEngine: ScanEngine
-    private let reclaimEngine: ReclaimEngine
+    let reclaimEngine: ReclaimEngine
     private let operationLogStore: OperationLogStore
     private let metricsMonitor: MetricsMonitor
-    private let runningBundleIDsProvider: @Sendable () -> Set<String>
+    let runningBundleIDsProvider: @Sendable () -> Set<String>
     private var scanTask: Task<Void, Never>?
     private var cleanTask: Task<Void, Never>?
     private var metricsTask: Task<Void, Never>?
@@ -177,6 +182,7 @@ final class AppModel {
         operationLogStore: OperationLogStore = OperationLogStore(),
         metricsMonitor: MetricsMonitor = MetricsMonitor(),
         diskMapScanner: DiskMapScanner = DiskMapScanner(),
+        appInventoryScanner: AppInventoryScanner = AppInventoryScanner(),
         runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
         reclaimEngine: ReclaimEngine? = nil
     ) {
@@ -187,6 +193,7 @@ final class AppModel {
         self.operationLogStore = operationLogStore
         self.metricsMonitor = metricsMonitor
         self.diskMapScanner = diskMapScanner
+        self.apps = AppsTabState(scanner: appInventoryScanner)
         self.runningBundleIDsProvider = runningBundleIDsProvider
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
             operationLog: operationLogStore,

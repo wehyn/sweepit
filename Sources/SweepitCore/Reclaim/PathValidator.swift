@@ -99,15 +99,66 @@ public struct PathValidator: Sendable {
 
     private let protectedExactPaths: Set<String>
     private let protectedSubtrees: [String]
+    /// Sweepit's own bundle. Always refused, including by app-owned validators.
+    private let selfBundlePath: String?
+    /// Set only by `forAppOwnedTargets`: lets its exact app-owned scopes reach inside
+    /// `appOverridableSubtrees`. No other protected subtree can ever be overridden.
+    private let permitsAppOwnedLocations: Bool
 
     public init(
         environment: ProbeEnvironment = .live(),
-        allowedScopes: [AllowedScope]? = nil
+        allowedScopes: [AllowedScope]? = nil,
+        selfBundlePath: String? = AppMetadataReaders.currentAppBundlePath()
+    ) {
+        self.init(
+            environment: environment,
+            allowedScopes: allowedScopes ?? Self.defaultScopes(for: environment),
+            selfBundlePath: selfBundlePath,
+            permitsAppOwnedLocations: false
+        )
+    }
+
+    private init(
+        environment: ProbeEnvironment,
+        allowedScopes: [AllowedScope],
+        selfBundlePath: String?,
+        permitsAppOwnedLocations: Bool
     ) {
         self.environment = environment
-        self.allowedScopes = allowedScopes ?? Self.defaultScopes(for: environment)
+        self.allowedScopes = allowedScopes
         self.protectedExactPaths = Self.buildProtectedExactPaths(for: environment)
         self.protectedSubtrees = Self.buildProtectedSubtrees(for: environment)
+        self.selfBundlePath = selfBundlePath.map(Self.normalize)
+        self.permitsAppOwnedLocations = permitsAppOwnedLocations
+    }
+
+    /// A validator for one app operation (cache clear or uninstall). Its only scopes are the exact
+    /// `targets` that `AppOwnedLocation.classify` recognises: an `.app` directly in an Applications
+    /// folder, or a bundle-ID-named entry directly in one of the app-owned Library folders. Every
+    /// other path, including other apps' folders, is out of scope. Protected roots, `/System`,
+    /// symlinks and Sweepit's own bundle are still refused.
+    public static func forAppOwnedTargets(
+        _ targets: [String],
+        environment: ProbeEnvironment,
+        selfBundlePath: String? = AppMetadataReaders.currentAppBundlePath()
+    ) -> PathValidator {
+        let scopes = targets.compactMap { path -> AllowedScope? in
+            guard let kind = AppOwnedLocation.classify(path, environment: environment) else { return nil }
+            // Container caches are emptied in place; everything else is moved as a whole.
+            let clearsInPlace = kind == .containerCaches
+            return AllowedScope(
+                rootPath: path,
+                allowSelfAsContainer: true,
+                preserveContainerOnClear: clearsInPlace,
+                maxDepthFromRoot: clearsInPlace ? 1 : 0
+            )
+        }
+        return PathValidator(
+            environment: environment,
+            allowedScopes: scopes,
+            selfBundlePath: selfBundlePath,
+            permitsAppOwnedLocations: true
+        )
     }
 
     /// Validates `rawPath` before any deletion or Trash operation.
@@ -131,14 +182,15 @@ public struct PathValidator: Sendable {
 
         let trimmedRaw = Self.trimTrailingSlashes(rawPath)
         let normalized = Self.normalize(rawPath)
+        let matchedScope = matchScope(for: normalized)
 
         // Check protected roots against both the trimmed raw path and normalized path
         // (catches `/private/etc` as well as `/etc`).
-        if isProtected(trimmedRaw) || isProtected(normalized) {
+        if isProtected(trimmedRaw, matchedScope: matchedScope) || isProtected(normalized, matchedScope: matchedScope) {
             throw PathValidationError.protectedPath(normalized)
         }
 
-        guard let matchedScope = matchScope(for: normalized) else {
+        guard let matchedScope else {
             throw PathValidationError.outOfAllowedScope(normalized)
         }
 
@@ -284,6 +336,7 @@ public struct PathValidator: Sendable {
             "/",
             "/System",
             "/Applications",
+            "/Applications/Utilities",
             "/Library",
             "/Volumes",
             "/Users",
@@ -306,7 +359,7 @@ public struct PathValidator: Sendable {
         // System-root fixture protections.
         let sysRoot = normalize(environment.systemRoot)
         paths.insert(sysRoot)
-        for rel in ["System", "Applications", "Library", "Volumes", "Users"] {
+        for rel in ["System", "Applications", "Applications/Utilities", "Library", "Volumes", "Users"] {
             paths.insert(normalize(environment.systemPath(rel)))
         }
 
@@ -332,7 +385,12 @@ public struct PathValidator: Sendable {
             "Library/Containers",
             "Library/Group Containers",
             "Library/Caches",
-            "Library/Developer"
+            "Library/Developer",
+            "Library/LaunchAgents",
+            "Library/Logs",
+            "Library/Saved Application State",
+            "Library/HTTPStorages",
+            "Library/WebKit"
         ] {
             paths.insert(normalize(environment.homePath(rel)))
         }
@@ -343,6 +401,7 @@ public struct PathValidator: Sendable {
     private static func buildProtectedSubtrees(for environment: ProbeEnvironment) -> [String] {
         var subtrees: [String] = [
             "/System",
+            "/Library/Apple",
             "/Applications",
             "/Volumes",
             "/bin",
@@ -373,7 +432,7 @@ public struct PathValidator: Sendable {
         ]
 
         if normalize(environment.systemRoot) != "/" {
-            for rel in ["System", "Applications", "Volumes"] {
+            for rel in ["System", "Library/Apple", "Applications", "Volumes"] {
                 subtrees.append(normalize(environment.systemPath(rel)))
             }
         }
@@ -381,14 +440,34 @@ public struct PathValidator: Sendable {
         return subtrees
     }
 
-    private func isProtected(_ path: String) -> Bool {
+    /// Protected subtrees that hold app bundles or per-app data. Only validators built by
+    /// `forAppOwnedTargets` may reach inside them, and only through an exact app-owned scope.
+    private static func appOverridableSubtrees(for environment: ProbeEnvironment) -> Set<String> {
+        [
+            "/Applications",
+            normalize(environment.systemPath("Applications")),
+            normalize(environment.homePath("Applications")),
+            normalize(environment.homePath("Library/Preferences")),
+            normalize(environment.homePath("Library/Containers")),
+            normalize(environment.homePath("Library/Group Containers"))
+        ]
+    }
+
+    private func isProtected(_ path: String, matchedScope: AllowedScope?) -> Bool {
         if protectedExactPaths.contains(path) {
             return true
         }
-        for subtree in protectedSubtrees {
-            if path == subtree || path.hasPrefix(subtree + "/") {
-                return true
+        if let selfBundlePath, path == selfBundlePath || path.hasPrefix(selfBundlePath + "/") {
+            return true
+        }
+        let overridable = (permitsAppOwnedLocations && matchedScope != nil)
+            ? Self.appOverridableSubtrees(for: environment)
+            : []
+        for subtree in protectedSubtrees where path == subtree || path.hasPrefix(subtree + "/") {
+            if path != subtree && overridable.contains(subtree) {
+                continue
             }
+            return true
         }
         return false
     }

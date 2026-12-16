@@ -97,7 +97,7 @@ struct PanelRootView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help(model.isShowingDiskMap ? "Rescan disk map (⌘R)" : "Refresh disk status (⌘R)")
+            .help(model.isShowingDiskMap ? "Rescan disk map (⌘R)" : model.isShowingApps ? "Rescan apps (⌘R)" : "Refresh disk status (⌘R)")
 
             Button {
                 model.isShowingSettings.toggle()
