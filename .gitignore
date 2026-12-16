@@ -1,0 +1,10 @@
+PLAN.md
+prototype/
+.taste-skill/
+.DS_Store
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+dist/
