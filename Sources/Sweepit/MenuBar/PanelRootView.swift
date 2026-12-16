@@ -28,7 +28,7 @@ struct PanelRootView: View {
                     case .explore:
                         ExploreTabView(model: model)
                     case .live:
-                        LiveTabView()
+                        LiveTabView(model: model)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,7 +40,11 @@ struct PanelRootView: View {
         .background(.ultraThinMaterial)
         .background(keyboardShortcuts)
         .onAppear {
+            model.setPanelVisible(true)
             model.startScanIfNeeded()
+        }
+        .onDisappear {
+            model.setPanelVisible(false)
         }
         .sheet(isPresented: $model.isShowingOperationLog) {
             OperationLogSheet(model: model) {
@@ -77,6 +81,9 @@ struct PanelRootView: View {
             Spacer()
 
             Button {
+                if model.selectedTab == .live {
+                    model.refreshLiveMetricsNow()
+                }
                 model.refreshStatus()
             } label: {
                 Image(systemName: "arrow.clockwise")
@@ -157,7 +164,12 @@ struct PanelRootView: View {
                 .keyboardShortcut("2", modifiers: .command)
             Button("") { model.selectedTab = .live }
                 .keyboardShortcut("3", modifiers: .command)
-            Button("") { model.refreshStatus() }
+            Button("") {
+                if model.selectedTab == .live {
+                    model.refreshLiveMetricsNow()
+                }
+                model.refreshStatus()
+            }
                 .keyboardShortcut("r", modifiers: .command)
         }
         .frame(width: 0, height: 0)

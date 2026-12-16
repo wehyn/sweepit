@@ -50,9 +50,17 @@ enum SelectionState: Equatable {
 @MainActor
 @Observable
 final class AppModel {
-    var selectedTab: SweepitTab = .clean
+    var selectedTab: SweepitTab = .clean {
+        didSet { updateMetricsPolling() }
+    }
     var exploreSubtab: ExploreSubtab = .diskMap
-    var isShowingSettings = false
+    var isShowingSettings = false {
+        didSet {
+            if isShowingSettings && liveSnapshot == nil && activePollingMode == .paused {
+                fetchOneShotLivePreview()
+            }
+        }
+    }
     var isShowingCleanConfirmation = false
     var isShowingOperationLog = false
     var isTrendExpanded = false
@@ -84,7 +92,10 @@ final class AppModel {
     private var hasInitializedSelection = false
 
     var menuBarMetric: MenuBarMetric {
-        didSet { settings.menuBarMetric = menuBarMetric }
+        didSet {
+            settings.menuBarMetric = menuBarMetric
+            updateMetricsPolling()
+        }
     }
 
     var trashReviewItems: Bool {
@@ -95,8 +106,25 @@ final class AppModel {
         didSet { settings.dismissedFDABanner = dismissedFDABanner }
     }
 
-    // Populated by Milestone 4 (Live).
-    var liveCPUPercent: Double?
+    // Live system health telemetry (Milestone 4).
+    static let maxMetricsHistoryCount = 60
+    var liveSnapshot: SystemMetricsSnapshot?
+    var cpuHistory: [Double] = []
+    var networkDownHistory: [Double] = []
+    var networkUpHistory: [Double] = []
+    var diskReadHistory: [Double] = []
+    var diskWriteHistory: [Double] = []
+    private(set) var isPanelVisible = false
+
+    var liveCPUPercent: Double? {
+        liveSnapshot?.cpu.totalPercent
+    }
+
+    private enum MetricsPollingMode: Equatable {
+        case paused
+        case background
+        case active
+    }
 
     private let settings: AppSettingsStore
     private let fdaChecker: FullDiskAccessChecker
@@ -104,9 +132,13 @@ final class AppModel {
     private let scanEngine: ScanEngine
     private let reclaimEngine: ReclaimEngine
     private let operationLogStore: OperationLogStore
+    private let metricsMonitor: MetricsMonitor
     private let runningBundleIDsProvider: @Sendable () -> Set<String>
     private var scanTask: Task<Void, Never>?
     private var cleanTask: Task<Void, Never>?
+    private var metricsTask: Task<Void, Never>?
+    private var previewSampleTask: Task<Void, Never>?
+    private var activePollingMode: MetricsPollingMode = .paused
 
     init(
         settings: AppSettingsStore = AppSettingsStore(),
@@ -114,6 +146,7 @@ final class AppModel {
         loginController: any LaunchAtLoginControlling = SystemLaunchAtLoginController(),
         scanEngine: ScanEngine = ScanEngine(),
         operationLogStore: OperationLogStore = OperationLogStore(),
+        metricsMonitor: MetricsMonitor = MetricsMonitor(),
         runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
         reclaimEngine: ReclaimEngine? = nil
     ) {
@@ -122,6 +155,7 @@ final class AppModel {
         self.loginController = loginController
         self.scanEngine = scanEngine
         self.operationLogStore = operationLogStore
+        self.metricsMonitor = metricsMonitor
         self.runningBundleIDsProvider = runningBundleIDsProvider
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
             operationLog: operationLogStore,
@@ -142,6 +176,9 @@ final class AppModel {
         self.launchAtLoginState = loginController.currentState()
         self.scanSnapshot = ScanSnapshot(items: [], completedProbes: 0, totalProbes: 0, isComplete: false)
         self.operationHistory = (try? operationLogStore.loadRecent(limit: 100)) ?? []
+
+        // Start lightweight background polling immediately if menu bar is configured to CPU load.
+        updateMetricsPolling()
     }
 
     nonisolated static func liveRunningBundleIDs() -> Set<String> {
@@ -252,6 +289,72 @@ final class AppModel {
         }
         let minutes = Int(elapsed / 60)
         return "Scanned \(minutes)m ago"
+    }
+
+    func setPanelVisible(_ visible: Bool) {
+        guard isPanelVisible != visible else { return }
+        isPanelVisible = visible
+        updateMetricsPolling()
+    }
+
+    func refreshLiveMetricsNow() {
+        previewSampleTask?.cancel()
+        let monitor = metricsMonitor
+        previewSampleTask = Task { [weak self] in
+            let snapshot = await monitor.sampleOnce(warmup: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            self.ingestLiveSnapshot(snapshot)
+        }
+    }
+
+    private func fetchOneShotLivePreview() {
+        previewSampleTask?.cancel()
+        let monitor = metricsMonitor
+        previewSampleTask = Task { [weak self] in
+            let snapshot = await monitor.sampleOnce(warmup: .milliseconds(200))
+            guard !Task.isCancelled, let self else { return }
+            self.ingestLiveSnapshot(snapshot)
+        }
+    }
+
+    private func updateMetricsPolling() {
+        let desired: MetricsPollingMode
+        if isPanelVisible && selectedTab == .live {
+            desired = .active
+        } else if menuBarMetric == .cpuLoad {
+            desired = .background
+        } else {
+            desired = .paused
+        }
+
+        guard desired != activePollingMode else { return }
+
+        metricsTask?.cancel()
+        metricsTask = nil
+        activePollingMode = desired
+
+        guard desired != .paused else { return }
+
+        let interval: Duration = desired == .active ? .milliseconds(1500) : .milliseconds(3000)
+        let warmup: Duration = liveSnapshot == nil ? .milliseconds(250) : .milliseconds(150)
+        let monitor = metricsMonitor
+
+        metricsTask = Task { [weak self] in
+            for await snapshot in monitor.snapshots(interval: interval, initialWarmup: warmup) {
+                guard !Task.isCancelled, let self else { return }
+                self.ingestLiveSnapshot(snapshot)
+            }
+        }
+    }
+
+    private func ingestLiveSnapshot(_ snapshot: SystemMetricsSnapshot) {
+        liveSnapshot = snapshot
+        let cap = Self.maxMetricsHistoryCount
+        cpuHistory = MetricsMath.appendRolling(snapshot.cpu.totalPercent, to: cpuHistory, maxCount: cap)
+        networkDownHistory = MetricsMath.appendRolling(snapshot.network.downloadBytesPerSec, to: networkDownHistory, maxCount: cap)
+        networkUpHistory = MetricsMath.appendRolling(snapshot.network.uploadBytesPerSec, to: networkUpHistory, maxCount: cap)
+        diskReadHistory = MetricsMath.appendRolling(snapshot.diskIO.readBytesPerSec, to: diskReadHistory, maxCount: cap)
+        diskWriteHistory = MetricsMath.appendRolling(snapshot.diskIO.writeBytesPerSec, to: diskWriteHistory, maxCount: cap)
     }
 
     func startScanIfNeeded() {
