@@ -61,6 +61,7 @@ public struct ReclaimEngine: Sendable {
         let path: String
         let risk: RiskTier
         let requiresAdmin: Bool
+        let alwaysTrash: Bool
         let runningBundleID: String?
         let expectedKind: FileEntryKind?
     }
@@ -188,7 +189,8 @@ public struct ReclaimEngine: Sendable {
                 continue
             }
 
-            let mode: RemovalMode = (unit.risk == .review && options.trashReviewItems) ? .trash : .delete
+            let movesToTrash = unit.risk == .review && (options.trashReviewItems || unit.alwaysTrash)
+            let mode: RemovalMode = movesToTrash ? .trash : .delete
             let outcome = await executeValidatedTarget(unit: unit, mode: mode)
             bytesFreedSoFar += outcome.bytesFreed
             outcomes.append(outcome)
@@ -503,6 +505,7 @@ public struct ReclaimEngine: Sendable {
                             path: child.path,
                             risk: item.risk,
                             requiresAdmin: item.requiresAdmin,
+                            alwaysTrash: item.alwaysMovesToTrash,
                             runningBundleID: runningID,
                             expectedKind: expected
                         )
@@ -524,6 +527,7 @@ public struct ReclaimEngine: Sendable {
                             path: path,
                             risk: item.risk,
                             requiresAdmin: item.requiresAdmin,
+                            alwaysTrash: item.alwaysMovesToTrash,
                             runningBundleID: runningID,
                             expectedKind: expected
                         )

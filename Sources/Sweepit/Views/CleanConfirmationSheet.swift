@@ -340,10 +340,11 @@ struct CleanConfirmationSheet: View {
 
     private var subtitleText: String {
         if reviewBytes > 0 {
-            if trashReviewItems {
+            if trashReviewItems || items.allSatisfy({ $0.risk != .review || $0.alwaysMovesToTrash }) {
                 return "Review items (\(ByteFormatting.string(from: reviewBytes))) move to Trash so you can put them back. Safe caches rebuild automatically."
             }
-            return "Review items (\(ByteFormatting.string(from: reviewBytes))) will be removed directly (Trash review items is off in Settings)."
+            let buildNote = items.contains(where: \.alwaysMovesToTrash) ? " Project build folders still move to Trash." : ""
+            return "Review items (\(ByteFormatting.string(from: reviewBytes))) will be removed directly (Trash review items is off in Settings).\(buildNote)"
         }
         return "Safe caches and temporary files will be cleared while preserving system container folders."
     }
@@ -353,7 +354,7 @@ struct CleanConfirmationSheet: View {
         case .safe:
             return ("Safe", SweepitColor.safe)
         case .review:
-            return (trashReviewItems ? "Trash" : "Review", SweepitColor.review)
+            return (trashReviewItems || item.alwaysMovesToTrash ? "Trash" : "Review", SweepitColor.review)
         case .manual:
             return ("macOS", .secondary)
         }
@@ -361,6 +362,11 @@ struct CleanConfirmationSheet: View {
 
     private func actionDescription(for item: ScanItem) -> String {
         if item.risk == .review {
+            if item.alwaysMovesToTrash {
+                let count = item.children.count
+                let folders = count == 1 ? "1 build folder" : "\(count) build folders"
+                return "Moves \(folders) to Trash (recoverable)"
+            }
             if item.requiresAdmin {
                 return trashReviewItems
                     ? "User devices move to Trash · system images require admin approval"

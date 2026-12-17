@@ -2,7 +2,8 @@ import Foundation
 
 /// Built-in Milestone 2 probes grounded in verified macOS storage locations.
 public enum BuiltInProbes {
-    public static func all() -> [any StorageProbe] {
+    /// - Parameter projectFolders: extra user-chosen folders for `ProjectArtifactsProbe`, read at scan time.
+    public static func all(projectFolders: @escaping @Sendable () -> [String] = { [] }) -> [any StorageProbe] {
         [
             DirectoryProbe(
                 id: "xcode-derived-data",
@@ -73,6 +74,7 @@ public enum BuiltInProbes {
             SimulatorRuntimesProbe(),
             DownloadsInstallersProbe(),
             IOSBackupsProbe(),
+            ProjectArtifactsProbe(userFolders: projectFolders),
             LocalSnapshotsProbe()
         ]
     }
