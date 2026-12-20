@@ -70,6 +70,8 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
     public let permissionErrorCount: Int
     /// When `true`, `ReclaimEngine` moves this Review item to Trash even if "Trash review items" is off.
     public let alwaysMovesToTrash: Bool
+    /// Optional owning application bundle identifier for icon resolution and running-app protection.
+    public let bundleIdentifierHint: String?
 
     public init(
         id: String,
@@ -85,7 +87,8 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
         requiresAdmin: Bool = false,
         lastModified: Date? = nil,
         permissionErrorCount: Int = 0,
-        alwaysMovesToTrash: Bool = false
+        alwaysMovesToTrash: Bool = false,
+        bundleIdentifierHint: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -101,6 +104,7 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
         self.lastModified = lastModified
         self.permissionErrorCount = max(0, permissionErrorCount)
         self.alwaysMovesToTrash = alwaysMovesToTrash
+        self.bundleIdentifierHint = bundleIdentifierHint
     }
 
     public var isSelectable: Bool {

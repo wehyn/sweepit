@@ -162,6 +162,33 @@ public struct PathValidator: Sendable {
         )
     }
 
+    /// This validator plus one exact scope per Application Support cache or `Service Worker`
+    /// folder that `AppSupportCacheRules` still confirms right now: depth 0, removed or trashed
+    /// as a whole directory. Sibling app data (`Local Storage`, `IndexedDB`, `Cookies`,
+    /// `Session Storage`, `databases`, `Preferences`, `vm_bundles`, etc.), the app folder itself,
+    /// and `~/Library/Application Support` remain strictly out of scope.
+    public func addingAppSupportCacheTargets(_ paths: [String]) -> PathValidator {
+        let accepted = paths.filter {
+            AppSupportCacheRules.isRemovableSafeCache($0, environment: environment)
+                || AppSupportCacheRules.isRemovableServiceWorker($0, environment: environment)
+        }
+        let scopes = accepted.map {
+            AllowedScope(
+                rootPath: $0,
+                allowSelfAsContainer: true,
+                preserveContainerOnClear: false,
+                maxDepthFromRoot: 0
+            )
+        }
+        return PathValidator(
+            environment: environment,
+            allowedScopes: scopes + allowedScopes,
+            selfBundlePath: selfBundlePath,
+            permitsAppOwnedLocations: permitsAppOwnedLocations,
+            projectArtifactPaths: projectArtifactPaths
+        )
+    }
+
     /// A validator for one app operation (cache clear or uninstall). Its only scopes are the exact
     /// `targets` that `AppOwnedLocation.classify` recognises: an `.app` directly in an Applications
     /// folder, or a bundle-ID-named entry directly in one of the app-owned Library folders. Every
@@ -324,6 +351,13 @@ public struct PathValidator: Sendable {
                 preserveContainerOnClear: true,
                 excludedSubpaths: appleSyncExclusions
             ),
+            // Home ~/.cache children: ~/.cache itself is protected and never deleted, only direct children.
+            AllowedScope(
+                rootPath: environment.homePath(".cache"),
+                allowSelfAsContainer: false,
+                preserveContainerOnClear: false,
+                maxDepthFromRoot: 1
+            ),
             AllowedScope(
                 rootPath: environment.homePath(".Trash"),
                 allowSelfAsContainer: true,
@@ -406,6 +440,7 @@ public struct PathValidator: Sendable {
             "Music",
             "Public",
             "Applications",
+            ".cache",
             "Library",
             "Library/Application Support",
             "Library/Preferences",

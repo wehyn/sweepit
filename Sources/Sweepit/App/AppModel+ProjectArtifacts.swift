@@ -15,19 +15,37 @@ extension AppModel {
         ProjectArtifactRules.scanRoots(userFolders: [], environment: reclaimEngine.environment)
     }
 
-    /// The reclaim engine for one clean. When project build folders are selected, its validator
-    /// gains one exact, depth-0 scope per folder that `ProjectArtifactRules` re-confirms right now.
-    /// Everything still goes through `PathValidator` → `ReclaimEngine` → `OperationLogStore`.
+    /// The reclaim engine for one clean. When project build folders or Application Support cache
+    /// folders are selected, its validator gains one exact, depth-0 scope per folder that the
+    /// respective rules re-confirm right now. Everything still goes through
+    /// `PathValidator` → `ReclaimEngine` → `OperationLogStore`.
     func reclaimEngine(for items: [ScanItem]) -> ReclaimEngine {
+        var validator = reclaimEngine.pathValidator
+        var changed = false
+
         let artifactPaths = items
             .filter { $0.id == ProjectArtifactsProbe.itemID }
-            .flatMap { $0.children.map(\.path) }
-        guard !artifactPaths.isEmpty else { return reclaimEngine }
-        let validator = reclaimEngine.pathValidator.addingProjectArtifactTargets(
-            artifactPaths,
-            scanRoots: projectScanRoots
-        )
-        return reclaimEngine.replacingPathValidator(validator)
+            .flatMap { $0.children.isEmpty ? $0.targetPaths : $0.children.map(\.path) }
+        if !artifactPaths.isEmpty {
+            validator = validator.addingProjectArtifactTargets(
+                artifactPaths,
+                scanRoots: projectScanRoots
+            )
+            changed = true
+        }
+
+        let appSupportPaths = items
+            .filter {
+                $0.id.hasPrefix(AppSupportCachesProbe.itemIDPrefix)
+                    || $0.id == AppSupportServiceWorkersProbe.itemID
+            }
+            .flatMap { $0.children.isEmpty ? $0.targetPaths : $0.children.map(\.path) }
+        if !appSupportPaths.isEmpty {
+            validator = validator.addingAppSupportCacheTargets(appSupportPaths)
+            changed = true
+        }
+
+        return changed ? reclaimEngine.replacingPathValidator(validator) : reclaimEngine
     }
 
     func addProjectFolder() {

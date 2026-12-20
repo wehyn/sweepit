@@ -47,6 +47,7 @@ public struct ReclaimOptions: Equatable, Sendable {
 /// Every deletion or Trash move passes through `PathValidator` immediately before touching disk.
 public struct ReclaimEngine: Sendable {
     public typealias RunningBundleIDsProvider = @Sendable () -> Set<String>
+    public typealias RunningAppNamesProvider = @Sendable () -> Set<String>
     public typealias TrashHandler = @Sendable (URL) throws -> URL?
     public typealias AdminRemover = @Sendable ([String]) async -> AdminRemovalResult
 
@@ -73,6 +74,7 @@ public struct ReclaimEngine: Sendable {
     public let operationLog: OperationLogStore?
 
     private let runningBundleIDsProvider: RunningBundleIDsProvider
+    private let runningAppNamesProvider: RunningAppNamesProvider
     private let trashHandler: TrashHandler
     private let adminRemover: AdminRemover
 
@@ -83,6 +85,7 @@ public struct ReclaimEngine: Sendable {
         runningAppDetector: RunningAppDetector = RunningAppDetector(),
         operationLog: OperationLogStore? = OperationLogStore(),
         runningBundleIDsProvider: @escaping RunningBundleIDsProvider = { [] },
+        runningAppNamesProvider: @escaping RunningAppNamesProvider = { [] },
         trashHandler: @escaping TrashHandler = ReclaimEngine.defaultTrashHandler,
         adminRemover: @escaping AdminRemover = ReclaimEngine.defaultAdminRemover
     ) {
@@ -92,6 +95,7 @@ public struct ReclaimEngine: Sendable {
         self.runningAppDetector = runningAppDetector
         self.operationLog = operationLog
         self.runningBundleIDsProvider = runningBundleIDsProvider
+        self.runningAppNamesProvider = runningAppNamesProvider
         self.trashHandler = trashHandler
         self.adminRemover = adminRemover
     }
@@ -106,6 +110,7 @@ public struct ReclaimEngine: Sendable {
             runningAppDetector: runningAppDetector,
             operationLog: operationLog,
             runningBundleIDsProvider: runningBundleIDsProvider,
+            runningAppNamesProvider: runningAppNamesProvider,
             trashHandler: trashHandler,
             adminRemover: adminRemover
         )
@@ -120,9 +125,11 @@ public struct ReclaimEngine: Sendable {
     ) async -> ReclaimRunSummary {
         let startedAt = Date()
         let runningBundleIDs = runningBundleIDsProvider()
+        let runningAppNames = runningAppNamesProvider()
         let workUnits = buildWorkUnits(
             from: items,
             runningBundleIDs: runningBundleIDs,
+            runningAppNames: runningAppNames,
             expectedKindsByPath: expectedKindsByPath
         )
 
@@ -484,6 +491,7 @@ public struct ReclaimEngine: Sendable {
     private func buildWorkUnits(
         from items: [ScanItem],
         runningBundleIDs: Set<String>,
+        runningAppNames: Set<String>,
         expectedKindsByPath: [String: FileEntryKind]
     ) -> [WorkUnit] {
         var units: [WorkUnit] = []
@@ -493,7 +501,9 @@ public struct ReclaimEngine: Sendable {
                 for child in item.children {
                     let runningID = runningAppDetector.runningBundleID(
                         for: child,
-                        runningBundleIDs: runningBundleIDs
+                        in: item,
+                        runningBundleIDs: runningBundleIDs,
+                        runningAppNames: runningAppNames
                     )
                     let expected = expectedKindsByPath[child.path]
                         ?? expectedKindsByPath[PathValidator.normalize(child.path)]
@@ -514,7 +524,8 @@ public struct ReclaimEngine: Sendable {
             } else {
                 let runningID = runningAppDetector.runningBundleID(
                     for: item,
-                    runningBundleIDs: runningBundleIDs
+                    runningBundleIDs: runningBundleIDs,
+                    runningAppNames: runningAppNames
                 )
                 for path in item.targetPaths {
                     let expected = expectedKindsByPath[path]
@@ -546,6 +557,9 @@ public struct ReclaimEngine: Sendable {
         }
         if itemID == "downloads-installers" && (normalized as NSString).pathExtension.lowercased() == "dmg" {
             return .file
+        }
+        if itemID == HomeDotCacheProbe.safeItemID || itemID == HomeDotCacheProbe.reviewItemID {
+            return .directory
         }
         if let scope = pathValidator.allowedScopes.first(where: { $0.rootPath == normalized && $0.allowSelfAsContainer }) {
             _ = scope

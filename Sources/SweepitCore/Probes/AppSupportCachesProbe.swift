@@ -1,0 +1,231 @@
+import Darwin
+import Foundation
+
+/// Scans `~/Library/Application Support` for allowlisted Safe cache directories
+/// (such as Electron/Chromium `Cache`, `Code Cache`, `GPUCache`, `DawnCache`, etc.)
+/// and emits one expandable Safe `ScanItem` per application.
+public struct AppSupportCachesProbe: StorageProbe {
+    public static let probeID = "app-support-caches"
+    public static let itemIDPrefix = "app-support-cache::"
+
+    public let id = AppSupportCachesProbe.probeID
+
+    public init() {}
+
+    public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+        let matched = try AppSupportCacheRules.findMatchedDirectories(in: environment, tier: .safe)
+        guard !matched.isEmpty else { return [] }
+
+        let resolver = AppSupportAppResolver(environment: environment)
+        let grouped = Dictionary(grouping: matched, by: \.appFolderName)
+        var items: [ScanItem] = []
+
+        for (appFolderName, directories) in grouped {
+            try Task.checkCancellation()
+            let identity = resolver.resolve(folderName: appFolderName)
+            let itemID = "\(Self.itemIDPrefix)\(appFolderName)"
+
+            var children: [ScanChildItem] = []
+            var totalBytes: Int64 = 0
+            var totalItemCount = 0
+            var newestDate: Date?
+            var permissionErrors = 0
+
+            for dir in directories {
+                try Task.checkCancellation()
+                let summary = try walker.measure(at: dir.path)
+                permissionErrors += summary.permissionErrorCount
+                guard summary.allocatedBytes > 0 else { continue }
+
+                totalBytes += summary.allocatedBytes
+                totalItemCount += summary.itemCount
+                if let mod = summary.mostRecentModificationDate {
+                    newestDate = newestDate.map { max($0, mod) } ?? mod
+                }
+
+                children.append(
+                    ScanChildItem(
+                        id: "\(itemID)::\(dir.path)",
+                        title: AppSupportCacheRules.conciseRelativeTitle(dir.relativePathBelowApp),
+                        bundleIdentifierHint: identity.bundleID,
+                        path: dir.path,
+                        bytes: summary.allocatedBytes,
+                        itemCount: summary.itemCount,
+                        lastModified: summary.mostRecentModificationDate
+                    )
+                )
+            }
+
+            guard totalBytes >= environment.minimumReportedBytes, !children.isEmpty else {
+                continue
+            }
+
+            children.sort { lhs, rhs in
+                if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
+                return lhs.path < rhs.path
+            }
+
+            let subtitle: String
+            if children.count == 1 {
+                subtitle = "\(children[0].title) in Application Support · click to inspect"
+            } else {
+                subtitle = "\(children.count) cache folders in Application Support · click to inspect"
+            }
+
+            items.append(
+                ScanItem(
+                    id: itemID,
+                    title: "\(identity.displayName) cache",
+                    subtitle: subtitle,
+                    risk: .safe,
+                    category: .caches,
+                    bytes: totalBytes,
+                    itemCount: totalItemCount,
+                    targetPaths: children.map(\.path),
+                    children: children,
+                    iconHint: .cache,
+                    lastModified: newestDate,
+                    permissionErrorCount: permissionErrors,
+                    bundleIdentifierHint: identity.bundleID
+                )
+            )
+        }
+
+        return items.sorted { lhs, rhs in
+            if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+}
+
+/// Scans `~/Library/Application Support` for `Service Worker` directories (offline web app caches)
+/// and reports them as one expandable Review `ScanItem` that moves to Trash by default.
+public struct AppSupportServiceWorkersProbe: StorageProbe {
+    public static let itemID = "app-support-service-workers"
+
+    public let id = AppSupportServiceWorkersProbe.itemID
+
+    public init() {}
+
+    public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+        let matched = try AppSupportCacheRules.findMatchedDirectories(in: environment, tier: .review)
+        guard !matched.isEmpty else { return [] }
+
+        let resolver = AppSupportAppResolver(environment: environment)
+        var children: [ScanChildItem] = []
+        var matchedApps = Set<String>()
+        var totalBytes: Int64 = 0
+        var totalItemCount = 0
+        var newestDate: Date?
+        var permissionErrors = 0
+
+        for dir in matched {
+            try Task.checkCancellation()
+            let summary = try walker.measure(at: dir.path)
+            permissionErrors += summary.permissionErrorCount
+            guard summary.allocatedBytes >= environment.minimumReportedBytes else { continue }
+
+            let identity = resolver.resolve(folderName: dir.appFolderName)
+            matchedApps.insert(dir.appFolderName)
+            totalBytes += summary.allocatedBytes
+            totalItemCount += summary.itemCount
+            if let mod = summary.mostRecentModificationDate {
+                newestDate = newestDate.map { max($0, mod) } ?? mod
+            }
+
+            let relativeContext = AppSupportCacheRules.conciseRelativeTitle(dir.relativePathBelowApp)
+            let childTitle = "\(identity.displayName) · \(relativeContext)"
+
+            children.append(
+                ScanChildItem(
+                    id: "\(id)::\(dir.path)",
+                    title: childTitle,
+                    bundleIdentifierHint: identity.bundleID,
+                    path: dir.path,
+                    bytes: summary.allocatedBytes,
+                    itemCount: summary.itemCount,
+                    lastModified: summary.mostRecentModificationDate
+                )
+            )
+        }
+
+        guard totalBytes >= environment.minimumReportedBytes, !children.isEmpty else {
+            return []
+        }
+
+        children.sort { lhs, rhs in
+            if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
+            return lhs.path < rhs.path
+        }
+
+        let appCount = matchedApps.count
+        let appLabel = appCount == 1 ? "1 app" : "\(appCount) apps"
+        return [
+            ScanItem(
+                id: id,
+                title: "App offline caches (Service Worker)",
+                subtitle: "\(appLabel) in Application Support · click to inspect",
+                risk: .review,
+                category: .caches,
+                bytes: totalBytes,
+                itemCount: totalItemCount,
+                targetPaths: children.map(\.path),
+                children: children,
+                iconHint: .cache,
+                lastModified: newestDate,
+                permissionErrorCount: permissionErrors
+            )
+        ]
+    }
+}
+
+/// Informational Manual-tier probe that surfaces large app-managed virtual machine images
+/// (such as Claude Desktop's `vm_bundles`) without ever offering to remove them.
+public struct LargeManagedDataProbe: StorageProbe {
+    public static let itemID = "claude-vm-bundles"
+    public static let defaultMinimumBytes: Int64 = 100_000_000
+
+    public let id = LargeManagedDataProbe.itemID
+    public let minimumBytes: Int64
+
+    public init(minimumBytes: Int64 = LargeManagedDataProbe.defaultMinimumBytes) {
+        self.minimumBytes = max(1, minimumBytes)
+    }
+
+    public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+        let home = PathValidator.normalize(environment.homeDirectory)
+        let path = PathValidator.normalize(environment.homePath("Library/Application Support/Claude/vm_bundles"))
+
+        // Never follow symlinks when inspecting managed directories.
+        guard AppSupportCacheRules.verifyRealDirectoryChain(path, below: home) != nil else {
+            return []
+        }
+
+        let summary = try walker.measure(at: path)
+        let threshold = environment.minimumReportedBytes < 1_000_000
+            ? environment.minimumReportedBytes
+            : max(minimumBytes, environment.minimumReportedBytes)
+
+        guard summary.allocatedBytes >= threshold else {
+            return []
+        }
+
+        let identity = AppSupportAppResolver(environment: environment).resolve(folderName: "Claude")
+        return [
+            ScanItem(
+                id: id,
+                title: "Claude VM images",
+                subtitle: "Managed by Claude app · not removed by Sweepit",
+                risk: .manual,
+                category: .system,
+                bytes: summary.allocatedBytes,
+                itemCount: summary.itemCount,
+                targetPaths: [path],
+                iconHint: .folder,
+                lastModified: summary.mostRecentModificationDate,
+                permissionErrorCount: summary.permissionErrorCount,
+                bundleIdentifierHint: identity.bundleID
+            )
+        ]
+    }
+}

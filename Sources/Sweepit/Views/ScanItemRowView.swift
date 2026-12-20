@@ -39,7 +39,11 @@ struct ScanItemRowView: View {
                 }
                 .buttonStyle(.plain)
 
-                ScanItemIconView(hint: item.iconHint, size: 22)
+                ScanItemIconView(
+                    hint: item.iconHint,
+                    bundleIdentifierHint: item.bundleIdentifierHint,
+                    size: 22
+                )
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
@@ -162,9 +166,9 @@ struct ScanChildRowView: View {
                 Text(ScanIconProvider.displayTitle(for: child))
                     .font(.system(size: 12))
                     .lineLimit(1)
-                if let bundleID = child.bundleIdentifierHint,
-                   bundleID != ScanIconProvider.displayTitle(for: child) {
-                    Text(bundleID)
+                    .truncationMode(.middle)
+                if let subtitle = ScanIconProvider.subtitle(for: child) {
+                    Text(subtitle)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
