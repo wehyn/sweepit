@@ -52,7 +52,17 @@ enum ScanIconProvider {
         return String(executablePath[..<range.upperBound].dropLast())
     }
 
-    static func image(for hint: ScanIconHint) -> NSImage? {
+    static func image(for hint: ScanIconHint, bundleIdentifierHint: String? = nil) -> NSImage? {
+        if let bundleID = bundleIdentifierHint {
+            if let cached = bundleIconCache[bundleID] {
+                return cached
+            }
+            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+                bundleIconCache[bundleID] = icon
+                return icon
+            }
+        }
         if let existing = hintCache[hint] {
             return existing
         }
@@ -78,9 +88,13 @@ enum ScanIconProvider {
         return NSWorkspace.shared.icon(forFile: child.path)
     }
 
-    /// Resolves the friendly macOS app name when a cache folder's bundle ID matches an installed app.
+    /// Resolves the friendly macOS app name when a cache folder's own name IS a bundle identifier
+    /// (e.g. `~/Library/Caches/com.microsoft.VSCode.ShipIt`). Preserves concise relative titles for
+    /// Application Support cache children (e.g. `Code Cache`, `Partitions/t3code-preview-…/Code Cache`).
     static func displayTitle(for child: ScanChildItem) -> String {
-        guard let bundleID = child.bundleIdentifierHint else {
+        guard let bundleID = child.bundleIdentifierHint,
+              (child.path as NSString).lastPathComponent == bundleID
+        else {
             return child.title
         }
         if let cached = bundleNameCache[bundleID] {
@@ -96,6 +110,18 @@ enum ScanIconProvider {
         }
         bundleNameCache[bundleID] = child.title
         return child.title
+    }
+
+    /// Optional secondary line for a child row: shown for bundle-ID cache folders when it adds context
+    /// beyond the resolved display title, and omitted for Application Support relative-path rows.
+    static func subtitle(for child: ScanChildItem) -> String? {
+        guard let bundleID = child.bundleIdentifierHint,
+              (child.path as NSString).lastPathComponent == bundleID
+        else {
+            return nil
+        }
+        let title = displayTitle(for: child)
+        return bundleID == title ? nil : bundleID
     }
 
     private static func lookupImage(for hint: ScanIconHint) -> NSImage? {
@@ -137,10 +163,11 @@ enum ScanIconProvider {
 
 struct ScanItemIconView: View {
     let hint: ScanIconHint
+    var bundleIdentifierHint: String? = nil
     var size: CGFloat = 22
 
     var body: some View {
-        if let nsImage = ScanIconProvider.image(for: hint) {
+        if let nsImage = ScanIconProvider.image(for: hint, bundleIdentifierHint: bundleIdentifierHint) {
             Image(nsImage: nsImage)
                 .resizable()
                 .interpolation(.high)

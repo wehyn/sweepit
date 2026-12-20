@@ -351,25 +351,14 @@ struct CleanTabView: View {
 
     private func manualSection(items: [ScanItem]) -> some View {
         VStack(spacing: 0) {
-            ForEach(items) { item in
-                HStack(spacing: 9) {
-                    ScanItemIconView(hint: item.iconHint, size: 18)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Text(item.subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Text("macOS")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    Divider()
+                        .padding(.leading, 38)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
+                ManualItemRowView(item: item) {
+                    model.revealInFinder(item)
+                }
             }
         }
         .background(
@@ -461,5 +450,83 @@ struct CleanTabView: View {
                 .monospacedDigit()
         }
         .font(.system(size: 11))
+    }
+}
+
+private struct ManualItemRowView: View {
+    let item: ScanItem
+    let onReveal: () -> Void
+
+    @State private var isHovered = false
+
+    private var canReveal: Bool {
+        guard let first = item.targetPaths.first else { return false }
+        return !first.isEmpty && first != "/"
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ScanItemIconView(
+                hint: item.iconHint,
+                bundleIdentifierHint: item.bundleIdentifierHint,
+                size: 18
+            )
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if item.bytes > 0 {
+                        Text("Manual")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule().fill(SweepitColor.controlFill)
+                            )
+                    }
+                }
+                Text(item.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isHovered && canReveal {
+                Button(action: onReveal) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(SweepitColor.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Reveal in Finder")
+            }
+
+            if item.bytes > 0 {
+                Text(ByteFormatting.string(from: item.bytes))
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("macOS")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(isHovered ? SweepitColor.cardFill : .clear)
+        .onHover { hovering in
+            isHovered = hovering
+        }
     }
 }

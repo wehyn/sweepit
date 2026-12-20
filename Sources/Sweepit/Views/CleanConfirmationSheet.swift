@@ -202,7 +202,7 @@ struct CleanConfirmationSheet: View {
                 }
 
                 if !itemConflicts.isEmpty {
-                    Text(item.children.isEmpty ? "Running · will skip" : "\(itemConflicts.count) running")
+                    Text(item.children.isEmpty || itemConflicts.count == item.children.count ? "Running · will skip" : "\(itemConflicts.count) running")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(SweepitColor.review)
                         .padding(.horizontal, 5)

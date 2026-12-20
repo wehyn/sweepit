@@ -69,12 +69,16 @@ public enum BuiltInProbes {
                 iconHint: .discord
             ),
             OtherUserCachesProbe(),
+            AppSupportCachesProbe(),
+            AppSupportServiceWorkersProbe(),
+            HomeDotCacheProbe(),
             TrashProbe(),
             OldUserLogsProbe(),
             SimulatorRuntimesProbe(),
             DownloadsInstallersProbe(),
             IOSBackupsProbe(),
             ProjectArtifactsProbe(userFolders: projectFolders),
+            LargeManagedDataProbe(),
             LocalSnapshotsProbe()
         ]
     }

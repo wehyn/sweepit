@@ -174,6 +174,7 @@ final class AppModel {
     private let operationLogStore: OperationLogStore
     private let metricsMonitor: MetricsMonitor
     let runningBundleIDsProvider: @Sendable () -> Set<String>
+    let runningAppNamesProvider: @Sendable () -> Set<String>
     private var scanTask: Task<Void, Never>?
     private var cleanTask: Task<Void, Never>?
     private var metricsTask: Task<Void, Never>?
@@ -190,6 +191,7 @@ final class AppModel {
         diskMapScanner: DiskMapScanner = DiskMapScanner(),
         appInventoryScanner: AppInventoryScanner = AppInventoryScanner(),
         runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
+        runningAppNamesProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningAppNames,
         reclaimEngine: ReclaimEngine? = nil,
         historyStore: HistoryStore = HistoryStore()
     ) {
@@ -205,9 +207,11 @@ final class AppModel {
         self.apps = AppsTabState(scanner: appInventoryScanner)
         self.insights = InsightsState(historyStore: historyStore, settings: settings)
         self.runningBundleIDsProvider = runningBundleIDsProvider
+        self.runningAppNamesProvider = runningAppNamesProvider
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
             operationLog: operationLogStore,
-            runningBundleIDsProvider: runningBundleIDsProvider
+            runningBundleIDsProvider: runningBundleIDsProvider,
+            runningAppNamesProvider: runningAppNamesProvider
         )
 
         self.menuBarMetric = settings.menuBarMetric
@@ -238,6 +242,19 @@ final class AppModel {
         Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
     }
 
+    nonisolated static func liveRunningAppNames() -> Set<String> {
+        var names = Set<String>()
+        for app in NSWorkspace.shared.runningApplications {
+            if let localizedName = app.localizedName, !localizedName.isEmpty {
+                names.insert(localizedName)
+            }
+            if let execName = app.executableURL?.deletingPathExtension().lastPathComponent, !execName.isEmpty {
+                names.insert(execName)
+            }
+        }
+        return names
+    }
+
     var reclaimableSafeBytes: Int64 { scanSnapshot.safeBytes }
     var reclaimableReviewBytes: Int64 { scanSnapshot.reviewBytes }
     var totalReclaimableBytes: Int64 { scanSnapshot.reclaimableBytes }
@@ -266,7 +283,8 @@ final class AppModel {
                 requiresAdmin: item.requiresAdmin,
                 lastModified: item.lastModified,
                 permissionErrorCount: item.permissionErrorCount,
-                alwaysMovesToTrash: item.alwaysMovesToTrash
+                alwaysMovesToTrash: item.alwaysMovesToTrash,
+                bundleIdentifierHint: item.bundleIdentifierHint
             )
         }
         .sorted { $0.bytes > $1.bytes }
@@ -468,9 +486,11 @@ final class AppModel {
         let items = selectedItems
         guard !items.isEmpty else { return }
         let runningIDs = runningBundleIDsProvider()
+        let runningNames = runningAppNamesProvider()
         runningAppConflicts = reclaimEngine.runningAppDetector.detectConflicts(
             for: items,
-            runningBundleIDs: runningIDs
+            runningBundleIDs: runningIDs,
+            runningAppNames: runningNames
         )
         isShowingCleanConfirmation = true
     }
