@@ -647,4 +647,37 @@ struct AppSupportAndHomeCacheSafetyTests {
         #expect(outcomesByPath[vmPath]?.disposition == .skipped)
         #expect(fm.fileExists(atPath: fixture.homePath("Library/Application Support/Claude/vm_bundles/linux.img")))
     }
+
+    @Test("RunningAppDetector matches channel-suffixed running app names like 'T3 Code (Alpha)' to 't3code-v2'")
+    func matchesChannelSuffixedRunningAppNames() {
+        let childPath = "/Users/example/Library/Application Support/t3code-v2/Code Cache"
+        let item = ScanItem(
+            id: "\(AppSupportCachesProbe.itemIDPrefix)t3code-v2",
+            title: "T3 Code cache",
+            subtitle: "1 cache folder",
+            risk: .safe,
+            category: .caches,
+            bytes: 16_384,
+            itemCount: 1,
+            targetPaths: [childPath],
+            children: [
+                ScanChildItem(
+                    id: "app-support-cache::t3code-v2::\(childPath)",
+                    title: "Code Cache",
+                    path: childPath,
+                    bytes: 16_384
+                )
+            ],
+            iconHint: .cache
+        )
+
+        let conflicts = RunningAppDetector().detectConflicts(
+            for: [item],
+            runningBundleIDs: [],
+            runningAppNames: ["T3 Code (Alpha)"]
+        )
+        #expect(conflicts.count == 1)
+        #expect(conflicts.first?.displayName == "T3 Code cache")
+        #expect(conflicts.first?.matchedBundleID == "T3 Code (Alpha)")
+    }
 }

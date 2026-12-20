@@ -220,11 +220,15 @@ public struct AppSupportAppResolver: Sendable {
             .joined()
     }
 
-    /// Removes common channel/version suffixes from Application Support folder names
-    /// (e.g. `t3code-v2` -> `t3code`, `myapp-dev` -> `myapp`).
+    /// Removes common channel/version suffixes from Application Support folder or running app names
+    /// (e.g. `t3code-v2` -> `t3code`, `T3 Code (Alpha)` -> `T3 Code`, `myapp-dev` -> `myapp`).
     public static func stripChannelSuffix(_ folderName: String) -> String {
         let lower = folderName.lowercased()
-        let suffixes = ["-v2", "-v3", "-v4", "-dev", "-beta", "-canary", "-alpha", "-nightly", "-insiders", " dev", " beta", " canary", " alpha"]
+        let suffixes = [
+            " (alpha)", " (beta)", " (dev)", " (canary)", " (nightly)", " (insiders)",
+            "-v2", "-v3", "-v4", "-dev", "-beta", "-canary", "-alpha", "-nightly", "-insiders",
+            " dev", " beta", " canary", " alpha", " nightly", " insiders"
+        ]
         for suffix in suffixes where lower.hasSuffix(suffix) && folderName.count > suffix.count + 1 {
             return String(folderName.dropLast(suffix.count))
         }

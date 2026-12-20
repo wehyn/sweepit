@@ -142,7 +142,7 @@ public struct RunningAppDetector: Sendable {
     private func matchItem(
         _ item: ScanItem,
         normalizedRunning: [(lower: String, original: String)],
-        normalizedNames: [(lower: String, compact: String, original: String)]
+        normalizedNames: [(lower: String, compact: String, strippedCompact: String, original: String)]
     ) -> String? {
         var candidates = Self.probeBundleIdentifiers[item.id] ?? []
         if let hint = item.bundleIdentifierHint, !candidates.contains(hint) {
@@ -166,7 +166,7 @@ public struct RunningAppDetector: Sendable {
         _ child: ScanChildItem,
         in item: ScanItem?,
         normalizedRunning: [(lower: String, original: String)],
-        normalizedNames: [(lower: String, compact: String, original: String)]
+        normalizedNames: [(lower: String, compact: String, strippedCompact: String, original: String)]
     ) -> String? {
         var candidates: [String] = []
         if let hint = child.bundleIdentifierHint {
@@ -248,19 +248,21 @@ public struct RunningAppDetector: Sendable {
 
     private static func normalizeAppNames(
         _ names: Set<String>
-    ) -> [(lower: String, compact: String, original: String)] {
+    ) -> [(lower: String, compact: String, strippedCompact: String, original: String)] {
         names.compactMap { name in
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             let lower = trimmed.lowercased()
             let compact = AppSupportAppResolver.compactKey(trimmed)
-            return (lower: lower, compact: compact, original: trimmed)
+            let stripped = AppSupportAppResolver.stripChannelSuffix(trimmed)
+            let strippedCompact = AppSupportAppResolver.compactKey(stripped)
+            return (lower: lower, compact: compact, strippedCompact: strippedCompact, original: trimmed)
         }
     }
 
     private func firstMatchingAppName(
         candidates: [String],
-        normalizedNames: [(lower: String, compact: String, original: String)]
+        normalizedNames: [(lower: String, compact: String, strippedCompact: String, original: String)]
     ) -> String? {
         for candidate in candidates {
             let lower = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -271,7 +273,7 @@ public struct RunningAppDetector: Sendable {
                 if entry.lower == lower {
                     return entry.original
                 }
-                if !compact.isEmpty && compact.count >= 3 && entry.compact == compact {
+                if !compact.isEmpty && compact.count >= 3 && (entry.compact == compact || entry.strippedCompact == compact) {
                     return entry.original
                 }
             }
