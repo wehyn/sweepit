@@ -6,20 +6,24 @@ public enum ProjectArtifactRules {
     /// What must sit beside an artifact folder for it to count.
     public enum SiblingGuard: Sendable {
         case unconditional
-        case file(String)
+        /// At least one of these files.
+        case anyFile([String])
+        /// This file, and a `.gitignore` that lists the folder. For names that often hold checked-in files.
+        case gitIgnored(besides: String)
     }
 
-    /// Build-output folder names. `target` needs a Cargo.toml beside it; `dist`/`build` a package.json.
+    /// Build-output folder names and the project files that prove them to be output. `build` is also where
+    /// electron-builder keeps icons and others keep webpack configs, so there the project must ignore it.
     public static let artifactGuards: [String: SiblingGuard] = [
         "node_modules": .unconditional,
-        ".build": .unconditional,
-        "target": .file("Cargo.toml"),
+        ".build": .anyFile(["Package.swift"]),
+        "target": .anyFile(["Cargo.toml"]),
         "DerivedData": .unconditional,
-        ".next": .unconditional,
-        "dist": .file("package.json"),
-        "build": .file("package.json"),
-        "Pods": .unconditional,
-        ".gradle": .unconditional
+        ".next": .anyFile(["package.json"]),
+        "dist": .anyFile(["package.json"]),
+        "build": .gitIgnored(besides: "package.json"),
+        "Pods": .anyFile(["Podfile"]),
+        ".gradle": .anyFile(["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"])
     ]
 
     /// Candidate scan roots relative to home. Only the ones that exist are scanned.
@@ -31,7 +35,8 @@ public enum ProjectArtifactRules {
     public static let worktreeRootRelativePaths = [".t3/worktrees", ".codex/worktrees", ".cursor/worktrees"]
 
     /// Home folders that may never hold a scan root.
-    static let refusedHomeSubtrees = ["Library", "Pictures", "Movies", "Music", "Public", "Applications"]
+    /// Lowercased, because home is normally on a case-insensitive volume.
+    static let refusedHomeSubtrees: Set<String> = ["library", "pictures", "movies", "music", "public", "applications"]
 
     /// A project counts as idle when none of its source files changed for this long.
     public static let idleThreshold: TimeInterval = 14 * 86_400
@@ -40,17 +45,48 @@ public enum ProjectArtifactRules {
     /// Files examined per project before giving up and treating it as active.
     public static let maxFilesPerProjectCheck = 50_000
 
-    /// `true` when `name` is an artifact name whose guard file exists (as a regular file) in `parent`.
+    /// `true` when `name` is an artifact name whose guard is satisfied by regular files in `parent`.
     public static func isArtifact(name: String, inParent parent: String) -> Bool {
         guard let siblingGuard = artifactGuards[name] else { return false }
         switch siblingGuard {
         case .unconditional:
             return true
-        case .file(let marker):
-            var st = stat()
-            guard lstat(POSIXWalk.childPath(parent, marker), &st) == 0 else { return false }
-            return (st.st_mode & S_IFMT) == S_IFREG
+        case .anyFile(let markers):
+            return markers.contains { isRegularFile(POSIXWalk.childPath(parent, $0)) }
+        case .gitIgnored(let marker):
+            return isRegularFile(POSIXWalk.childPath(parent, marker)) && gitIgnores(name, in: parent)
         }
+    }
+
+    private static func isRegularFile(_ path: String) -> Bool {
+        guard case let .success(st) = POSIXWalk.lstatEntry(path) else { return false }
+        return (st.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// `true` when `parent/.gitignore` has a plain entry for the folder `name` and no exception (`!`) for it.
+    /// Wildcards and other `.gitignore` files are not read; missing one only leaves the folder alone.
+    private static func gitIgnores(_ name: String, in parent: String) -> Bool {
+        let path = POSIXWalk.childPath(parent, ".gitignore")
+        guard isRegularFile(path), let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let hasException = lines.contains { line in
+            line.hasPrefix("!") && line.dropFirst().split(separator: "/").contains { $0 == name }
+        }
+        return !hasException && !Set(lines).isDisjoint(with: [name, "/\(name)", "\(name)/", "/\(name)/"])
+    }
+
+    /// The folder whose files show whether the project in `projectRoot` is in use: the nearest enclosing git
+    /// repository inside `scanRoot`, so a quiet package of a busy monorepo stays active, else the project itself.
+    static func activityRoot(for projectRoot: String, scanRoot: String) -> String {
+        var current = projectRoot
+        while current == scanRoot || current.hasPrefix(scanRoot + "/") {
+            if case let .success(st) = POSIXWalk.lstatEntry(POSIXWalk.childPath(current, ".git")),
+               [S_IFDIR, S_IFREG].contains(st.st_mode & S_IFMT) {
+                return current
+            }
+            current = (current as NSString).deletingLastPathComponent
+        }
+        return projectRoot
     }
 
     /// Lexical check for a user-chosen scan folder: strictly inside home, not hidden, and not in
@@ -64,7 +100,7 @@ public enum ProjectArtifactRules {
         let relative = normalized.dropFirst(home.count + 1).split(separator: "/")
         guard let first = relative.first else { return false }
         if relative.contains(where: { $0.hasPrefix(".") || $0 == ".." }) { return false }
-        return !refusedHomeSubtrees.contains(String(first))
+        return !refusedHomeSubtrees.contains(first.lowercased())
     }
 
     /// Existing default roots plus acceptable user folders, symlink-free, without nested duplicates.
@@ -75,8 +111,11 @@ public enum ProjectArtifactRules {
             .map(PathValidator.normalize)
             .filter { isRealDirectory($0, below: PathValidator.normalize(environment.homeDirectory)) }
 
+        // `~/Code` and `~/code` are normally the same folder.
         var unique: [String] = []
-        for path in candidates.sorted() where !unique.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+        for path in candidates.sorted() where !unique.contains(where: {
+            (path + "/").lowercased().hasPrefix($0.lowercased() + "/")
+        }) {
             unique.append(path)
         }
         return unique
@@ -123,7 +162,8 @@ public enum ProjectArtifactRules {
 }
 
 /// Finds build output (node_modules, .build, target, DerivedData, .next, dist, build, Pods, .gradle)
-/// inside the user's project folders, reporting only projects idle for 14+ days.
+/// inside the user's project folders, reporting only projects idle for 14+ days. A project inside a git
+/// repository is idle only when the whole repository is.
 ///
 /// Never follows symlinks, never crosses onto another volume, never descends into hidden folders
 /// (the hidden artifact names are matched, not entered) or ~/Library. Review tier; always moves
@@ -140,6 +180,7 @@ public struct ProjectArtifactsProbe: StorageProbe {
     struct Found: Equatable {
         let path: String
         let projectRoot: String
+        let activityRoot: String
     }
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
@@ -161,18 +202,19 @@ public struct ProjectArtifactsProbe: StorageProbe {
         for artifact in found where seen.insert(artifact.path).inserted {
             try Task.checkCancellation()
             let newest: Date?
-            if let cached = activity[artifact.projectRoot] {
+            if let cached = activity[artifact.activityRoot] {
                 newest = cached
             } else {
-                newest = try Self.newestSourceModification(in: artifact.projectRoot, stopAfter: idleCutoff)
-                activity[artifact.projectRoot] = newest
+                newest = try Self.newestSourceModification(in: artifact.activityRoot, stopAfter: idleCutoff)
+                activity[artifact.activityRoot] = newest
             }
             // Unknown activity (no source files, or too many to check) is treated as active.
             guard let newest, newest <= idleCutoff else { continue }
 
             let summary = try walker.measure(at: artifact.path)
             permissionErrors += summary.permissionErrorCount
-            guard summary.allocatedBytes >= environment.minimumReportedBytes else { continue }
+            // Packages hard-linked from a store outside this folder free nothing.
+            guard summary.reclaimableBytes >= environment.minimumReportedBytes else { continue }
 
             let project = (artifact.projectRoot as NSString).lastPathComponent
             let name = (artifact.path as NSString).lastPathComponent
@@ -180,7 +222,7 @@ public struct ProjectArtifactsProbe: StorageProbe {
                 id: "\(id)::\(artifact.path)",
                 title: "\(project) · \(name)",
                 path: artifact.path,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: summary.itemCount,
                 lastModified: newest
             ))
@@ -237,7 +279,11 @@ public struct ProjectArtifactsProbe: StorageProbe {
                 else { return }
 
                 if ProjectArtifactRules.isArtifact(name: name, inParent: dir) {
-                    found.append(Found(path: child, projectRoot: dir))
+                    found.append(Found(
+                        path: child,
+                        projectRoot: dir,
+                        activityRoot: ProjectArtifactRules.activityRoot(for: dir, scanRoot: root)
+                    ))
                     return
                 }
                 if name.hasPrefix(".") { return }

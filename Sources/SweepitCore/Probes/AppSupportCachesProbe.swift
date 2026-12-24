@@ -13,10 +13,10 @@ public struct AppSupportCachesProbe: StorageProbe {
     public init() {}
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
-        let matched = try AppSupportCacheRules.findMatchedDirectories(in: environment, tier: .safe)
+        let matched = try await environment.appSupportDirectories(tier: .safe)
         guard !matched.isEmpty else { return [] }
 
-        let resolver = AppSupportAppResolver(environment: environment)
+        let resolver = await environment.appResolver()
         let grouped = Dictionary(grouping: matched, by: \.appFolderName)
         var items: [ScanItem] = []
 
@@ -108,10 +108,10 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
     public init() {}
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
-        let matched = try AppSupportCacheRules.findMatchedDirectories(in: environment, tier: .review)
+        let matched = try await environment.appSupportDirectories(tier: .review)
         guard !matched.isEmpty else { return [] }
 
-        let resolver = AppSupportAppResolver(environment: environment)
+        let resolver = await environment.appResolver()
         var children: [ScanChildItem] = []
         var matchedApps = Set<String>()
         var totalBytes: Int64 = 0

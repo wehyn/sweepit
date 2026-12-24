@@ -35,9 +35,9 @@ public enum BuiltInProbes {
             DirectoryProbe(
                 id: "pnpm-store",
                 title: "pnpm store",
-                baseNote: "Hard-link deduplicated package store",
+                baseNote: "In-use packages free no space",
                 relativePath: "Library/pnpm/store",
-                risk: .safe,
+                risk: .review,
                 category: .developer,
                 iconHint: .terminal
             ),
@@ -114,8 +114,9 @@ public struct DirectoryProbe: StorageProbe {
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         let path = environment.homePath(relativePath)
+        // What deleting frees: files also hard-linked from elsewhere (pnpm packages in projects) don't count.
         let summary = try walker.measure(at: path)
-        guard summary.allocatedBytes >= environment.minimumReportedBytes else {
+        guard summary.reclaimableBytes >= environment.minimumReportedBytes else {
             return []
         }
 
@@ -133,7 +134,7 @@ public struct DirectoryProbe: StorageProbe {
                 subtitle: subtitle,
                 risk: risk,
                 category: category,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: summary.itemCount,
                 targetPaths: [path],
                 iconHint: iconHint,
@@ -144,9 +145,11 @@ public struct DirectoryProbe: StorageProbe {
     }
 }
 
-/// Measures top-level entries inside `~/Library/Caches` as inspectable child rows while
-/// excluding paths already claimed by dedicated probes and Apple sync caches.
+/// Measures top-level entries inside `~/Library/Caches` as inspectable child rows: app caches (Safe) and large
+/// tool downloads (Review). Leaves out paths claimed by dedicated probes and caches of macOS itself.
 public struct OtherUserCachesProbe: StorageProbe {
+    public static let downloadsItemID = "user-cache-downloads"
+
     public let id = "other-user-caches"
 
     public static let excludedRelativeSubpaths: [String] = [
@@ -168,12 +171,13 @@ public struct OtherUserCachesProbe: StorageProbe {
             return []
         }
 
-        let exclusions = Set(Self.excludedRelativeSubpaths.map { environment.homePath($0) })
-        var children: [ScanChildItem] = []
-        var totalBytes: Int64 = 0
-        var totalFileCount = 0
-        var newestDate: Date?
-        var permissionErrors = 0
+        let resolver = await environment.appResolver()
+        let systemApps = UserCacheRules.systemAppBundleIDs(environment: environment)
+        let exclusions = Set(Self.excludedRelativeSubpaths.map { environment.homePath($0).lowercased() })
+        var appCaches: [ScanChildItem] = []
+        var downloads: [ScanChildItem] = []
+        var appCacheErrors = 0
+        var downloadErrors = 0
 
         // Shared vendor folders are listed one level down so one app's row never covers another's.
         let candidates = entries.filter { !$0.hasPrefix(".") }.flatMap { entry -> [String] in
@@ -186,63 +190,84 @@ public struct OtherUserCachesProbe: StorageProbe {
             try Task.checkCancellation()
             let entry = (relative as NSString).lastPathComponent
             let childPath = ((root as NSString).appendingPathComponent(relative) as NSString).standardizingPath
-            if exclusions.contains(childPath) || UserCacheRules.isRefused(childPath, environment: environment) {
+            if exclusions.contains(childPath.lowercased())
+                || UserCacheRules.isRefused(childPath, environment: environment)
+                || UserCacheRules.belongsToSystem(entry, isInstalledApp: {
+                    systemApps.contains($0) || resolver.isInstalled(bundleID: $0)
+                }) {
                 continue
             }
 
-            let summary = try walker.measure(at: childPath, excludedPaths: exclusions)
-            permissionErrors += summary.permissionErrorCount
-            guard summary.allocatedBytes >= environment.minimumReportedBytes else {
+            let isDownload = HomeCacheRules.isLargeDownload(relative)
+            let summary = try walker.measure(at: childPath)
+            if isDownload {
+                downloadErrors += summary.permissionErrorCount
+            } else {
+                appCacheErrors += summary.permissionErrorCount
+            }
+            guard summary.reclaimableBytes >= environment.minimumReportedBytes else {
                 continue
             }
 
-            totalBytes += summary.allocatedBytes
-            totalFileCount += summary.itemCount
-            if let mod = summary.mostRecentModificationDate {
-                newestDate = newestDate.map { max($0, mod) } ?? mod
-            }
-
-            let bundleHint = UserCacheRules.bundleID(forRelativePath: relative)
-                ?? (Self.looksLikeBundleIdentifier(entry) ? entry : nil)
-            children.append(
-                ScanChildItem(
-                    id: "\(id)::\(childPath)",
-                    title: Self.friendlyName(for: entry),
-                    bundleIdentifierHint: bundleHint,
-                    path: childPath,
-                    bytes: summary.allocatedBytes,
-                    itemCount: summary.itemCount,
-                    lastModified: summary.mostRecentModificationDate
-                )
+            let child = ScanChildItem(
+                id: "\(isDownload ? Self.downloadsItemID : id)::\(childPath)",
+                title: Self.friendlyName(for: entry),
+                bundleIdentifierHint: UserCacheRules.bundleID(forRelativePath: relative)
+                    ?? resolver.resolve(folderName: entry).bundleID,
+                path: childPath,
+                bytes: summary.reclaimableBytes,
+                itemCount: summary.itemCount,
+                lastModified: summary.mostRecentModificationDate
             )
+            if isDownload { downloads.append(child) } else { appCaches.append(child) }
         }
 
-        children.sort { lhs, rhs in
+        var items: [ScanItem] = []
+        if !appCaches.isEmpty {
+            let label = appCaches.count == 1 ? "1 app cache" : "\(appCaches.count) app caches"
+            items.append(Self.item(
+                id: id, title: "Other user caches", label: label, risk: .safe, category: .caches,
+                iconHint: .cache, children: appCaches, permissionErrors: appCacheErrors
+            ))
+        }
+        if !downloads.isEmpty {
+            let label = downloads.count == 1 ? "1 folder" : "\(downloads.count) folders"
+            items.append(Self.item(
+                id: Self.downloadsItemID, title: "Tool downloads & models", label: label, risk: .review,
+                category: .developer, iconHint: .folder, children: downloads, permissionErrors: downloadErrors
+            ))
+        }
+        return items
+    }
+
+    private static func item(
+        id: String,
+        title: String,
+        label: String,
+        risk: RiskTier,
+        category: ScanCategory,
+        iconHint: ScanIconHint,
+        children: [ScanChildItem],
+        permissionErrors: Int
+    ) -> ScanItem {
+        let sorted = children.sorted { lhs, rhs in
             if lhs.bytes != rhs.bytes { return lhs.bytes > rhs.bytes }
             return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
         }
-
-        guard totalBytes >= environment.minimumReportedBytes, !children.isEmpty else {
-            return []
-        }
-
-        let folderLabel = children.count == 1 ? "1 app cache" : "\(children.count) app caches"
-        return [
-            ScanItem(
-                id: id,
-                title: "Other user caches",
-                subtitle: "\(folderLabel) in ~/Library/Caches",
-                risk: .safe,
-                category: .caches,
-                bytes: totalBytes,
-                itemCount: totalFileCount,
-                targetPaths: children.map(\.path),
-                children: children,
-                iconHint: .cache,
-                lastModified: newestDate,
-                permissionErrorCount: permissionErrors
-            )
-        ]
+        return ScanItem(
+            id: id,
+            title: title,
+            subtitle: "\(label) in ~/Library/Caches",
+            risk: risk,
+            category: category,
+            bytes: sorted.reduce(0) { $0 + $1.bytes },
+            itemCount: sorted.reduce(0) { $0 + $1.itemCount },
+            targetPaths: sorted.map(\.path),
+            children: sorted,
+            iconHint: iconHint,
+            lastModified: sorted.compactMap(\.lastModified).max(),
+            permissionErrorCount: permissionErrors
+        )
     }
 
     static func looksLikeBundleIdentifier(_ name: String) -> Bool {
@@ -265,9 +290,9 @@ public struct OtherUserCachesProbe: StorageProbe {
     }
 }
 
-/// Measures `~/.Trash`.
+/// Measures `~/.Trash`. Review, not Safe: nothing in it comes back once it is emptied.
 public struct TrashProbe: StorageProbe {
-    public let id = "user-trash"
+    public let id = ScanItem.trashItemID
 
     public init() {}
 
@@ -285,8 +310,8 @@ public struct TrashProbe: StorageProbe {
             ScanItem(
                 id: id,
                 title: "Trash",
-                subtitle: "\(countLabel) waiting in ~/.Trash",
-                risk: .safe,
+                subtitle: "\(countLabel) · deleted for good",
+                risk: .review,
                 category: .trash,
                 bytes: summary.allocatedBytes,
                 itemCount: topLevelCount,
@@ -334,50 +359,92 @@ public struct OldUserLogsProbe: StorageProbe {
     }
 }
 
-/// Measures Xcode Simulator runtime images and device data (Review tier — large re-download).
+/// Measures Xcode Simulator data as two Review items, because they are removed differently: devices in the user's
+/// home move to the Trash, system-wide runtime images are deleted for good and need an administrator.
 public struct SimulatorRuntimesProbe: StorageProbe {
-    public let id = "simulator-runtimes"
+    /// The ID both had as one item. Devices keep it, and with it their history.
+    public static let devicesItemID = "simulator-runtimes"
+    public static let imagesItemID = "simulator-runtime-images"
+
+    /// Lowercased names in the images folder that are not images: CoreSimulator's registry, its staging area
+    /// and its mount points.
+    private static let nonImageNames: Set<String> = ["images.plist", "inbox", "mnt"]
+
+    public let id = SimulatorRuntimesProbe.devicesItemID
 
     public init() {}
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
-        let systemImages = environment.systemPath("Library/Developer/CoreSimulator/Images")
-        let userDevices = environment.homePath("Library/Developer/CoreSimulator/Devices")
+        try devices(walker: walker, environment: environment) + images(walker: walker, environment: environment)
+    }
 
-        let imgSummary = try walker.measure(at: systemImages)
-        let devSummary = try walker.measure(at: userDevices)
-
-        let totalBytes = imgSummary.allocatedBytes + devSummary.allocatedBytes
-        guard totalBytes >= environment.minimumReportedBytes else {
-            return []
-        }
-
-        var paths: [String] = []
-        if imgSummary.allocatedBytes > 0 { paths.append(systemImages) }
-        if devSummary.allocatedBytes > 0 { paths.append(userDevices) }
-
-        let newest = [imgSummary.mostRecentModificationDate, devSummary.mostRecentModificationDate]
-            .compactMap { $0 }
-            .max()
-        let ageSuffix = IdleAgeFormatter.suffix(lastModified: newest, now: environment.now)
-        let subtitle = ageSuffix.map { "iOS / watchOS runtimes & devices · \($0)" } ?? "iOS / watchOS runtimes & devices"
-
+    private func devices(walker: DirectoryWalker, environment: ProbeEnvironment) throws -> [ScanItem] {
+        let path = environment.homePath("Library/Developer/CoreSimulator/Devices")
+        let summary = try walker.measure(at: path)
+        guard summary.allocatedBytes >= environment.minimumReportedBytes else { return [] }
         return [
             ScanItem(
-                id: id,
-                title: "Simulator runtimes",
-                subtitle: subtitle,
+                id: Self.devicesItemID,
+                title: "Simulator devices",
+                subtitle: Self.subtitle("Apps and data in simulators", summary.mostRecentModificationDate, environment),
                 risk: .review,
                 category: .developer,
-                bytes: totalBytes,
-                itemCount: imgSummary.itemCount + devSummary.itemCount,
-                targetPaths: paths,
+                bytes: summary.allocatedBytes,
+                itemCount: summary.itemCount,
+                targetPaths: [path],
                 iconHint: .xcode,
-                requiresAdmin: imgSummary.allocatedBytes > 0,
-                lastModified: newest,
-                permissionErrorCount: imgSummary.permissionErrorCount + devSummary.permissionErrorCount
+                lastModified: summary.mostRecentModificationDate,
+                permissionErrorCount: summary.permissionErrorCount
             )
         ]
+    }
+
+    private func images(walker: DirectoryWalker, environment: ProbeEnvironment) throws -> [ScanItem] {
+        let root = environment.systemPath("Library/Developer/CoreSimulator/Images")
+        var children: [ScanChildItem] = []
+        var permissionErrors = 0
+        try POSIXWalk.forEachEntry(in: root) { name in
+            guard !name.hasPrefix("."), !Self.nonImageNames.contains(name.lowercased()) else { return }
+            let path = POSIXWalk.childPath(root, name)
+            let summary = try walker.measure(at: path)
+            permissionErrors += summary.permissionErrorCount
+            // A mounted volume inside means the runtime is in use.
+            guard summary.allocatedBytes > 0, !summary.containsOtherVolume else { return }
+            children.append(ScanChildItem(
+                id: "\(Self.imagesItemID)::\(path)",
+                title: name,
+                path: path,
+                bytes: summary.allocatedBytes,
+                itemCount: summary.itemCount,
+                lastModified: summary.mostRecentModificationDate
+            ))
+        }
+        children.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
+
+        let total = children.reduce(Int64(0)) { $0 + $1.bytes }
+        guard total >= environment.minimumReportedBytes else { return [] }
+        let newest = children.compactMap(\.lastModified).max()
+        return [
+            ScanItem(
+                id: Self.imagesItemID,
+                title: "Simulator runtimes",
+                subtitle: Self.subtitle("Deleted for good, re-downloads", newest, environment),
+                risk: .review,
+                category: .developer,
+                bytes: total,
+                itemCount: children.reduce(0) { $0 + $1.itemCount },
+                targetPaths: children.map(\.path),
+                children: children,
+                iconHint: .xcode,
+                requiresAdmin: true,
+                lastModified: newest,
+                permissionErrorCount: permissionErrors
+            )
+        ]
+    }
+
+    private static func subtitle(_ note: String, _ lastModified: Date?, _ environment: ProbeEnvironment) -> String {
+        IdleAgeFormatter.suffix(lastModified: lastModified, now: environment.now).map { "\(note) · \($0)" } ?? note
     }
 }
 

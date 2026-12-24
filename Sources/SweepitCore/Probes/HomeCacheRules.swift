@@ -38,6 +38,29 @@ public enum HomeCacheRules {
         "chrome-devtools-mcp"
     ]
 
+    /// Lowercased names of folders that hold large downloads (browsers, models, runtimes) or, for Poetry, whole
+    /// virtual environments. Tools use either `~/.cache` or `~/Library/Caches`, so both are Review by this list.
+    public static let largeDownloadNames: Set<String> = [
+        "ms-playwright",
+        "ms-playwright-go",
+        "ms-playwright-mcp",
+        "cypress",
+        "puppeteer",
+        "selenium",
+        "electron",
+        "electron-builder",
+        "huggingface",
+        "torch",
+        "whisper",
+        "llama.cpp",
+        "lm-studio",
+        "pypoetry"
+    ]
+
+    public static func isLargeDownload(_ entryName: String) -> Bool {
+        largeDownloadNames.contains(entryName.lowercased())
+    }
+
     /// Normalized path to `~/.cache` in `environment`.
     public static func rootPath(in environment: ProbeEnvironment) -> String {
         PathValidator.normalize(environment.homePath(".cache"))
@@ -52,7 +75,7 @@ public enum HomeCacheRules {
               entryName != ".."
         else { return nil }
 
-        return safeDirectoryNames.contains(entryName) ? .safe : .review
+        return safeDirectoryNames.contains(entryName) && !isLargeDownload(entryName) ? .safe : .review
     }
 
     /// Validates that `path` is a real, non-hidden, non-symlink top-level directory inside `~/.cache`
