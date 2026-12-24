@@ -106,6 +106,10 @@ private struct AppMemoryRow: View {
             }
         }
         .smoothly(phase)
+        .onChange(of: phase) { _, phase in
+            guard phase != nil, let status = status(phase) else { return }
+            AccessibilityNotification.Announcement("\(app.name): \(status)").post()
+        }
     }
 
     @ViewBuilder
@@ -132,7 +136,7 @@ private struct AppMemoryRow: View {
         return switch phase {
         case .quitting: "Quitting…"
         case .forceQuitting: "Force quitting…"
-        case .stillOpen: "Still open, check it for a question"
+        case .stillOpen: "Still open, may need an answer"
         case .failed: "Couldn't be quit"
         case nil: nil
         }

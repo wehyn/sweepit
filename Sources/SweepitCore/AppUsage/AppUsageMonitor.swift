@@ -66,13 +66,11 @@ public struct AppUsageMonitor: Sendable {
     /// Processes that can be read without administrator rights. Others are left out.
     public static func liveProcesses() -> [ProcessReading] {
         NativeMetricReaders.readProcessTaskStats().compactMap { task in
-            guard let usage = resourceUsage(pid: task.pid),
-                  let path = NativeMetricReaders.readProcessIdentity(pid: task.pid).executablePath
-            else { return nil }
+            guard let usage = resourceUsage(pid: task.pid) else { return nil }
             return ProcessReading(
                 pid: task.pid,
                 startTime: usage.ri_proc_start_abstime,
-                executablePath: path,
+                executablePath: NativeMetricReaders.readProcessIdentity(pid: task.pid).executablePath,
                 // What Activity Monitor shows as Memory. Resident size would count shared memory once per helper.
                 memoryBytes: Int64(clamping: usage.ri_phys_footprint),
                 cpuNanoseconds: task.cpuNanoseconds

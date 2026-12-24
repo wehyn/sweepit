@@ -1,8 +1,9 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import SweepitCore
 
-private func process(_ pid: Int32, _ path: String, _ memory: Int64 = 100) -> ProcessReading {
+private func process(_ pid: Int32, _ path: String?, _ memory: Int64 = 100) -> ProcessReading {
     ProcessReading(pid: pid, startTime: UInt64(pid) * 10, executablePath: path, memoryBytes: memory, cpuNanoseconds: 0)
 }
 
@@ -66,6 +67,28 @@ struct AppUsageGroupingTests {
         )
         #expect(result.apps.count == 2)
         #expect(result.apps.first { $0.bundlePath == "/Applications/A.app" }?.instances.map(\.pid) == [1, 2])
+    }
+
+    @Test("An open app whose files were removed keeps its row, and other processes without a path are counted")
+    func keepsAppsWithoutPath() {
+        let result = snapshot(
+            [process(1, nil, 30), process(2, "/Applications/Foo.app/Contents/Helper", 5), process(3, nil, 7)],
+            [running(1, "Foo", "/Applications/Foo.app")]
+        )
+        #expect(result.apps.map(\.memoryBytes) == [35])
+        #expect(result.apps.first?.instances.map(\.pid) == [1])
+        #expect(result.otherMemoryBytes == 7)
+    }
+
+    @Test("Stops reading processes once nothing reads the stream")
+    func stopsReading() async throws {
+        let reads = Mutex(0)
+        let monitor = AppUsageMonitor(readProcesses: { reads.withLock { $0 += 1 }; return [] }, readRunningApps: { [] })
+        for await _ in monitor.snapshots(interval: .milliseconds(5), initialWarmup: .zero) { break }
+        try await Task.sleep(for: .milliseconds(100))
+        let readsAfterStop = reads.withLock { $0 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads.withLock { $0 } == readsAfterStop)
     }
 
     @Test("Finder is shown but can't be quit; apps that come with macOS can")
@@ -143,6 +166,22 @@ struct SteadyAppListTests {
         #expect(list.apps.map(\.name) == ["C", "A", "B"])
         update(&list, [usage("C", 400), usage("B", 200), usage("D", 250)])
         #expect(list.apps.map(\.name) == ["C", "D", "B"])
+    }
+
+    @Test("Small gaps between neighbours can't hide the largest app")
+    func ordersChainOfSmallGaps() {
+        var list = SteadyAppList()
+        let names = ["A", "B", "C", "D", "E", "F"]
+        update(&list, names.map { usage($0, 100) })
+        let latest = zip(names, [100, 109, 119, 130, 142, 155]).map { usage($0, Int64($1)) }
+        update(&list, latest)
+        #expect(list.apps.prefix(2).contains { $0.name == "F" })
+        for (index, app) in list.apps.enumerated() {
+            #expect(list.apps[..<index].allSatisfy { Double(app.memoryBytes) <= Double($0.memoryBytes) * 1.1 })
+        }
+        let settled = list.apps
+        update(&list, latest)
+        #expect(list.apps == settled)
     }
 
     @Test("Nothing moves while held: closed apps keep their row and new ones go last")
@@ -236,6 +275,20 @@ struct AppQuitterTests {
         await quitter.confirmForceQuit()?.value
         #expect(fake.forceQuits == [instance.pid])
         #expect(quitter.phase(for: foo) == nil)
+    }
+
+    @Test("Force quit leaves alone a copy that opened after the app was asked to quit")
+    func forceQuitSparesNewCopy() async {
+        let newCopy = AppInstance(pid: 700_002, startTime: 6, bundleID: "com.example.foo")
+        fake.open = [instance.pid: instance]
+        fake.closesOnQuit = false
+        let quitter = makeQuitter()
+        await quitter.quit(app([instance]))?.value
+        fake.open[newCopy.pid] = newCopy
+        quitter.requestForceQuit(app([instance, newCopy]))
+        await quitter.confirmForceQuit()?.value
+        #expect(fake.forceQuits == [instance.pid])
+        #expect(fake.open[newCopy.pid] != nil)
     }
 
     @Test("Says so when even a force quit fails, then goes back to normal")

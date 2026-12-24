@@ -46,6 +46,11 @@ public struct AppResourceUsage: Identifiable, Equatable, Sendable {
     public var isClosed: Bool { instances.isEmpty }
     public var canQuit: Bool { !isProtected && !isClosed }
 
+    func limited(to copies: Set<AppInstance>) -> AppResourceUsage {
+        AppResourceUsage(bundlePath: bundlePath, name: name, memoryBytes: memoryBytes, cpuPercent: cpuPercent,
+                         instances: instances.filter(copies.contains), isProtected: isProtected)
+    }
+
     func closed() -> AppResourceUsage {
         AppResourceUsage(bundlePath: bundlePath, name: name, memoryBytes: 0, cpuPercent: 0, instances: [], isProtected: isProtected)
     }
@@ -68,11 +73,12 @@ public struct AppUsageSnapshot: Equatable, Sendable {
 public struct ProcessReading: Equatable, Sendable {
     public let pid: Int32
     public let startTime: UInt64
-    public let executablePath: String
+    /// Nil when the file is gone, for example after an update replaced an open app.
+    public let executablePath: String?
     public let memoryBytes: Int64
     public let cpuNanoseconds: UInt64
 
-    public init(pid: Int32, startTime: UInt64, executablePath: String, memoryBytes: Int64, cpuNanoseconds: UInt64) {
+    public init(pid: Int32, startTime: UInt64, executablePath: String?, memoryBytes: Int64, cpuNanoseconds: UInt64) {
         self.pid = pid
         self.startTime = startTime
         self.executablePath = executablePath
@@ -155,7 +161,8 @@ public enum AppUsageGrouping {
         var otherCPU = 0.0
         for process in processes {
             let cpu = cpuPercent(process)
-            let owner = ancestors(of: process.executablePath).first { appsByRoot[$0] != nil } ?? rootByPID[process.pid]
+            let owner = ancestors(of: process.executablePath ?? rootByPID[process.pid].map { $0 + "/" } ?? "")
+                .first { appsByRoot[$0] != nil } ?? rootByPID[process.pid]
             if let owner {
                 usage[owner, default: (0, 0)].memory += process.memoryBytes
                 usage[owner, default: (0, 0)].cpu += cpu
@@ -187,8 +194,8 @@ public enum AppUsageGrouping {
     /// The app's own bundle: the innermost `.app` around its executable. The path of the process is used
     /// because macOS may report the bundle under another spelling. Some apps run from a bundle that
     /// isn't named `.app`, which is accepted when it has a bundle ID and isn't a system service.
-    private static func bundleRoot(of app: RunningApp, executablePath: String) -> String? {
-        if let bundle = ancestors(of: executablePath).last(where: { $0.hasSuffix(".app") }) { return bundle }
+    private static func bundleRoot(of app: RunningApp, executablePath: String?) -> String? {
+        if let executablePath, let bundle = ancestors(of: executablePath).last(where: { $0.hasSuffix(".app") }) { return bundle }
         guard let path = app.bundlePath, app.bundleID != nil else { return nil }
         return path.hasSuffix(".xpc") || path.hasSuffix(".appex") ? nil : path
     }
@@ -205,7 +212,7 @@ public struct SteadyAppList: Sendable {
 
     public init() {}
 
-    /// Rows only trade places once the lower one is ahead by `margin` (0.15 is 15%). While `isHeld`,
+    /// A row only moves above another once it is ahead by `margin` (0.15 is 15%). While `isHeld`,
     /// nothing moves: apps that closed stay as closed rows and new ones go to the end.
     public mutating func update(
         _ latest: [AppResourceUsage],
@@ -224,10 +231,11 @@ public struct SteadyAppList: Sendable {
             rows.insert(app, at: rows.firstIndex { value($0) < value(app) } ?? rows.count)
         }
         for index in rows.indices {
-            var position = index
-            while position > 0, value(rows[position]) > value(rows[position - 1]) * (1 + margin) {
-                rows.swapAt(position, position - 1)
-                position -= 1
+            // Compared with every row above, or a chain of small gaps could keep the largest app at the bottom.
+            let app = rows[index]
+            if let position = rows[..<index].firstIndex(where: { value(app) > value($0) * (1 + margin) }) {
+                rows.remove(at: index)
+                rows.insert(app, at: position)
             }
         }
         apps = rows

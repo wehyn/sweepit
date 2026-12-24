@@ -84,8 +84,9 @@ public final class AppQuitter {
     }
 
     public func requestForceQuit(_ app: AppResourceUsage) {
-        guard phase(for: app) == .stillOpen else { return }
-        pendingForceQuit = app
+        guard phase(for: app) == .stillOpen, let attempt = attempts[app.id] else { return }
+        // A copy opened since was never asked to quit, so it must not be forced to.
+        pendingForceQuit = app.limited(to: attempt.instances)
     }
 
     public func cancelForceQuit() {
