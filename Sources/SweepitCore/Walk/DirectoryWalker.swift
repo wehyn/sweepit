@@ -4,23 +4,33 @@ import Foundation
 /// Result of measuring a directory or file set on disk.
 public struct WalkSummary: Equatable, Sendable {
     public let allocatedBytes: Int64
+    /// Like `allocatedBytes`, but a hard-linked file counts only when all of its links were found in the walk.
+    /// Deleting some of a file's links frees nothing.
+    public let reclaimableBytes: Int64
     public let itemCount: Int
     public let mostRecentModificationDate: Date?
     public let permissionErrorCount: Int
     public let matchedPaths: [String]
+    /// `true` when a directory on another volume was found (and skipped) inside the root.
+    public let containsOtherVolume: Bool
 
+    /// `reclaimableBytes` defaults to `allocatedBytes`.
     public init(
         allocatedBytes: Int64 = 0,
+        reclaimableBytes: Int64? = nil,
         itemCount: Int = 0,
         mostRecentModificationDate: Date? = nil,
         permissionErrorCount: Int = 0,
-        matchedPaths: [String] = []
+        matchedPaths: [String] = [],
+        containsOtherVolume: Bool = false
     ) {
         self.allocatedBytes = allocatedBytes
+        self.reclaimableBytes = reclaimableBytes ?? allocatedBytes
         self.itemCount = itemCount
         self.mostRecentModificationDate = mostRecentModificationDate
         self.permissionErrorCount = permissionErrorCount
         self.matchedPaths = matchedPaths
+        self.containsOtherVolume = containsOtherVolume
     }
 
     public static let empty = WalkSummary()
@@ -28,9 +38,20 @@ public struct WalkSummary: Equatable, Sendable {
 
 /// Fast, symlink-safe, hard-link-aware directory sizer using allocated disk blocks.
 public struct DirectoryWalker: Sendable {
-    public init() {}
+    typealias OtherVolumeCheck = @Sendable (_ path: String, _ st: stat, _ rootDevice: dev_t) -> Bool
 
-    /// Recursively measures allocated disk space under `rootPath` without following symlinks.
+    private let isOnOtherVolume: OtherVolumeCheck
+
+    public init() {
+        self.init(isOnOtherVolume: { _, st, rootDevice in POSIXWalk.isOnOtherVolume(st, rootDevice: rootDevice) })
+    }
+
+    /// Lets tests simulate a mounted volume without mounting anything.
+    init(isOnOtherVolume: @escaping OtherVolumeCheck) {
+        self.isOnOtherVolume = isOnOtherVolume
+    }
+
+    /// Recursively measures allocated disk space under `rootPath` without following symlinks or leaving its volume.
     ///
     /// - Parameters:
     ///   - rootPath: Absolute directory or file path to measure.
@@ -62,8 +83,10 @@ public struct DirectoryWalker: Sendable {
             return .empty
         }
 
-        var seenHardLinks = Set<POSIXWalk.FileIdentity>()
+        var hardLinksFound: [POSIXWalk.FileIdentity: Int] = [:]
         var totalBytes: Int64 = 0
+        var reclaimableBytes: Int64 = 0
+        var containsOtherVolume = false
         var totalCount = 0
         var newestDate: Date?
         var permissionErrors = 0
@@ -80,6 +103,7 @@ public struct DirectoryWalker: Sendable {
                 allowedExtensions: allowedExtensions
             ) {
                 totalBytes = POSIXWalk.allocatedBytes(from: rootStat)
+                reclaimableBytes = rootStat.st_nlink > 1 ? 0 : totalBytes
                 totalCount = 1
                 newestDate = mtime
                 if collectMatchedPaths {
@@ -88,6 +112,7 @@ public struct DirectoryWalker: Sendable {
             }
             return WalkSummary(
                 allocatedBytes: totalBytes,
+                reclaimableBytes: reclaimableBytes,
                 itemCount: totalCount,
                 mostRecentModificationDate: newestDate,
                 permissionErrorCount: 0,
@@ -127,6 +152,10 @@ public struct DirectoryWalker: Sendable {
                 }
 
                 if modeType == S_IFDIR {
+                    if isOnOtherVolume(childPath, st, rootStat.st_dev) {
+                        containsOtherVolume = true
+                        return
+                    }
                     if let maxDepth, depth + 1 >= maxDepth {
                         // When limited to direct children, allow matching packages/bundles if extension matches.
                         if let allowedExtensions {
@@ -134,6 +163,8 @@ public struct DirectoryWalker: Sendable {
                             if allowedExtensions.contains(ext) {
                                 let sub = try measure(at: childPath, excludedPaths: excludedPaths)
                                 totalBytes += sub.allocatedBytes
+                                reclaimableBytes += sub.reclaimableBytes
+                                containsOtherVolume = containsOtherVolume || sub.containsOtherVolume
                                 totalCount += 1
                                 permissionErrors += sub.permissionErrorCount
                                 let mtime = sub.mostRecentModificationDate ?? modificationDate(from: st)
@@ -158,12 +189,18 @@ public struct DirectoryWalker: Sendable {
                         return
                     }
 
-                    // Deduplicate hard-linked files (common in pnpm stores).
-                    if st.st_nlink > 1 && !seenHardLinks.insert(POSIXWalk.FileIdentity(st)).inserted {
-                        return
+                    let bytes = POSIXWalk.allocatedBytes(from: st)
+                    if st.st_nlink > 1 {
+                        let linksFound = hardLinksFound[POSIXWalk.FileIdentity(st), default: 0] + 1
+                        hardLinksFound[POSIXWalk.FileIdentity(st)] = linksFound
+                        if linksFound == Int(st.st_nlink) { reclaimableBytes += bytes }
+                        // Deduplicate hard-linked files (common in pnpm stores).
+                        if linksFound > 1 { return }
+                    } else {
+                        reclaimableBytes += bytes
                     }
 
-                    totalBytes += POSIXWalk.allocatedBytes(from: st)
+                    totalBytes += bytes
                     totalCount += 1
                     newestDate = newer(newestDate, mtime)
                     if collectMatchedPaths {
@@ -178,10 +215,12 @@ public struct DirectoryWalker: Sendable {
 
         return WalkSummary(
             allocatedBytes: totalBytes,
+            reclaimableBytes: reclaimableBytes,
             itemCount: totalCount,
             mostRecentModificationDate: newestDate,
             permissionErrorCount: permissionErrors,
-            matchedPaths: matched
+            matchedPaths: matched,
+            containsOtherVolume: containsOtherVolume
         )
     }
 
