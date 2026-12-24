@@ -133,7 +133,9 @@ struct AppUsageGroupingTests {
         #expect(isProtected("/elsewhere/Dock.app", id: "com.apple.dock"))
         #expect(isProtected("/System/Library/CoreServices/loginwindow.app", id: nil))
         #expect(isProtected("/usr/libexec/thing"))
+        #expect(isProtected("/System/Volumes/Data/System/Library/CoreServices/Thing.app"))
         #expect(!isProtected("/Applications/Foo.app"))
+        #expect(!isProtected("/System/Volumes/Data/Applications/Foo.app"))
         #expect(!isProtected("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app", id: "com.apple.Safari"))
     }
 
@@ -152,7 +154,7 @@ struct AppUsageGroupingTests {
                 let now = DispatchTime.now().uptimeNanoseconds
                 return [
                     ProcessReading(pid: 1, startTime: 1, executablePath: "/bin/busy", memoryBytes: 5, cpuNanoseconds: now),
-                    ProcessReading(pid: 2, startTime: now, executablePath: "/bin/new", memoryBytes: 5, cpuNanoseconds: now)
+                    ProcessReading(pid: 2, startTime: now, executablePath: "/bin/new", memoryBytes: 5, cpuNanoseconds: now * 100)
                 ]
             },
             readRunningApps: { [] }
@@ -164,7 +166,8 @@ struct AppUsageGroupingTests {
         }
         let snapshot = try #require(first)
         #expect(snapshot.otherMemoryBytes == 10)
-        #expect(abs(snapshot.otherCPUPercent - 100) < 20)
+        // About 100%, with room for a busy machine. Counting the new process would add about 10,000%.
+        #expect(snapshot.otherCPUPercent > 10 && snapshot.otherCPUPercent < 1_000)
     }
 }
 

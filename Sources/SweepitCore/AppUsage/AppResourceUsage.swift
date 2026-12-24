@@ -128,6 +128,9 @@ public enum AppProtection {
     /// Apps that come with macOS, such as Notes and Safari, are ordinary apps in `/System/Applications`
     /// (Safari's is on its own system volume). Everything else in `/System` is macOS itself.
     static func isPartOfMacOS(_ path: String) -> Bool {
+        // The full path of the user's own files, which macOS normally shortens.
+        let dataVolume = "/System/Volumes/Data/"
+        if path.hasPrefix(dataVolume) { return isPartOfMacOS("/" + path.dropFirst(dataVolume.count)) }
         if path.hasPrefix("/System/") { return !path.contains("/System/Applications/") }
         return ["/usr/libexec/", "/usr/sbin/", "/usr/bin/", "/Library/Apple/"].contains { path.hasPrefix($0) }
     }
