@@ -45,9 +45,7 @@ struct SettingsPageView: View {
         case .freeSpace:
             ByteFormatting.compactMenuBar(from: model.volume.availableBytes)
         case .reclaimable:
-            model.totalReclaimableBytes > 0
-                ? ByteFormatting.compactMenuBar(from: model.totalReclaimableBytes)
-                : "—"
+            model.selectedSizeLabel
         case .cpuLoad:
             if let cpu = model.liveCPUPercent {
                 "\(Int(cpu.rounded()))%"

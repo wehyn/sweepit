@@ -240,8 +240,9 @@ final class AppModel {
         .sorted { $0.bytes > $1.bytes }
     }
 
-    var selectedBytes: Int64 {
-        selectedItems.reduce(0) { $0 + $1.bytes }
+    /// Same size as `selectedItems`, without building and sorting them.
+    var selectionTotals: SelectionTotals {
+        scanSnapshot.selectionTotals(itemIDs: selectedItemIDs, childIDs: selectedChildIDs)
     }
 
     var selectedLeafCount: Int {
@@ -263,14 +264,19 @@ final class AppModel {
         fdaStatus == .denied && !dismissedFDABanner
     }
 
+    /// Menu bar readout for the selected size, also previewed in Settings.
+    var selectedSizeLabel: String {
+        let bytes = selectionTotals.bytes
+        if bytes > 0 { return ByteFormatting.compactMenuBar(from: bytes) }
+        return isScanning && totalReclaimableBytes == 0 ? "…" : "0 GB"
+    }
+
     var menuBarLabel: String {
         switch menuBarMetric {
         case .freeSpace:
             ByteFormatting.compactMenuBar(from: volume.availableBytes)
         case .reclaimable:
-            totalReclaimableBytes > 0
-                ? ByteFormatting.compactMenuBar(from: totalReclaimableBytes)
-                : (isScanning ? "…" : "0 GB")
+            selectedSizeLabel
         case .cpuLoad:
             if let cpu = liveCPUPercent {
                 "\(Int(cpu.rounded()))%"
@@ -286,7 +292,7 @@ final class AppModel {
             return volume.usedFraction
         case .reclaimable:
             guard volume.totalBytes > 0 else { return 0 }
-            return min(1, Double(totalReclaimableBytes) / Double(volume.totalBytes))
+            return min(1, Double(selectionTotals.bytes) / Double(volume.totalBytes))
         case .cpuLoad:
             return min(1, max(0, (liveCPUPercent ?? 0) / 100))
         }

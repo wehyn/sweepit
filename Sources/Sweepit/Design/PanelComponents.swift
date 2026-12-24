@@ -211,6 +211,7 @@ struct SectionCaption<Trailing: View>: View {
                 .font(.callout)
                 .monospacedDigit()
                 .foregroundStyle(SweepitColor.muted)
+                .rollingNumber(text)
             Spacer()
             trailing
         }
