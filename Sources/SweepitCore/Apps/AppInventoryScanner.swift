@@ -162,13 +162,10 @@ public struct AppInventoryScanner: Sendable {
             }
         }
 
-        for relative in ["System/Applications", "System/Applications/Utilities"] {
-            // Apple's apps only share groups under Apple's own team IDs, so their (slow to read)
-            // signatures are not needed.
-            others += bundleIDs(inFolder: environment.systemPath(relative)).map {
-                UnlistedApp(bundleID: $0, signing: AppSigningInfo(teamID: nil))
-            }
-        }
+        // Includes Utilities. Listed Apple apps can share a group with one of these.
+        try collectUnlistedApps(
+            inFolder: environment.systemPath("System/Applications"), depth: 1, apps: &others, symlinks: &symlinkedApps
+        )
 
         let listedPaths = apps.compactMap { Self.resolvedPath($0.bundlePath) }
         var seenTargets = Set<String>()

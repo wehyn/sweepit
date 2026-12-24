@@ -317,7 +317,7 @@ struct AppLeftoverMatchingTests {
     }
 
     @Test("Leaves a group container alone when an app that isn't listed also uses it", arguments: [
-        "Applications/Suite", "Applications/Suite/Tools/Extra/1.0"
+        "Applications/Suite", "Applications/Suite/Tools/Extra/1.0", "System/Applications", "System/Applications/Utilities"
     ])
     func groupSharedWithNestedApp(folder: String) async throws {
         let fx = try AppsFixture()
