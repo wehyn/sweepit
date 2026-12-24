@@ -27,19 +27,25 @@ final class AppsTabState {
     var totalCount = 0
     var expandedAppIDs: Set<String> = []
     var runningBundleIDs: Set<String> = []
+    var runningExecutablePaths: [String] = []
     var pendingAction: PendingAppAction?
     /// Leftover paths the user unticked in the uninstall preview.
     var deselectedPaths: Set<String> = []
     var lastResult: AppActionResult?
 
     let scanner: AppInventoryScanner
+    let executablePathsProvider: @Sendable () -> [String]
     @ObservationIgnored var scanTask: Task<Void, Never>?
     @ObservationIgnored var actionTask: Task<Void, Never>?
     /// Actions finished while a scan was running; re-applied to that scan's later snapshots.
     @ObservationIgnored var summariesDuringScan: [ReclaimRunSummary] = []
 
-    init(scanner: AppInventoryScanner) {
+    init(
+        scanner: AppInventoryScanner,
+        executablePathsProvider: @escaping @Sendable () -> [String] = PathsInUse.liveExecutablePaths
+    ) {
         self.scanner = scanner
+        self.executablePathsProvider = executablePathsProvider
     }
 }
 
@@ -85,6 +91,8 @@ extension AppModel {
 
     func refreshRunningApps() {
         apps.runningBundleIDs = runningBundleIDsProvider()
+        // Takes a few milliseconds, so it can run on the main actor.
+        apps.runningExecutablePaths = apps.executablePathsProvider()
     }
 
     func isAppExpanded(_ app: InstalledApp) -> Bool {
@@ -111,6 +119,7 @@ extension AppModel {
             for: action,
             app: app,
             runningBundleIDs: apps.runningBundleIDs,
+            runningExecutablePaths: apps.runningExecutablePaths,
             detector: reclaimEngine.runningAppDetector
         )
     }

@@ -4,9 +4,23 @@ import Foundation
 /// Apps found by `AppInventoryScanner.discover()`, before sizing.
 public struct AppDiscovery: Sendable {
     public let apps: [InstalledApp]
-    /// Bundle IDs of apps Sweepit saw but doesn't list (system apps, apps in subfolders, invalid
+    /// Apps Sweepit saw but doesn't list (system apps, apps in subfolders or behind symlinks, invalid
     /// bundles). Leftover matching never hands their data to a listed app.
-    public let otherKnownBundleIDs: Set<String>
+    public let otherApps: [UnlistedApp]
+
+    public var otherKnownBundleIDs: Set<String> { Set(otherApps.compactMap(\.bundleID)) }
+}
+
+/// An app that is never shown or removable, known only so its data can be protected.
+public struct UnlistedApp: Hashable, Sendable {
+    public let bundleID: String?
+    /// Nil when the signature couldn't be read, so the app may use any group container.
+    public let signing: AppSigningInfo?
+
+    public init(bundleID: String?, signing: AppSigningInfo?) {
+        self.bundleID = bundleID
+        self.signing = signing
+    }
 }
 
 /// Builds the installed-apps inventory. Read-only: never modifies the filesystem.
@@ -21,6 +35,8 @@ public struct AppInventoryScanner: Sendable {
 
     public static let sweepitBundleID = "com.wehyn.sweepit"
     static let maxInfoPlistBytes: Int64 = 4 * 1024 * 1024
+    /// Folder levels searched for unlisted apps, enough for /Applications/Unity/Hub/Editor/<version>/Unity.app.
+    static let maxSubfolderDepth = 4
 
     public let environment: ProbeEnvironment
     public let walker: DirectoryWalker
@@ -103,7 +119,7 @@ public struct AppInventoryScanner: Sendable {
         let matcher = AppLeftoverMatcher(environment: environment)
         let leftovers = matcher.match(
             apps: discovery.apps,
-            otherKnownBundleIDs: discovery.otherKnownBundleIDs,
+            otherApps: discovery.otherApps,
             entries: matcher.indexLibrary()
         )
         return discovery.apps.map { app in
@@ -119,7 +135,8 @@ public struct AppInventoryScanner: Sendable {
         let parents = AppOwnedLocation.bundleParents(environment)
         var apps: [InstalledApp] = []
         var seenPaths = Set<String>()
-        var others = Set<String>()
+        var others: [UnlistedApp] = []
+        var symlinkedApps: [String] = []
 
         for parent in parents {
             try POSIXWalk.forEachEntry(in: parent) { name in
@@ -127,23 +144,89 @@ public struct AppInventoryScanner: Sendable {
                 guard !name.hasPrefix(".") else { return }
                 let path = POSIXWalk.childPath(parent, name)
                 if AppOwnedLocation.classify(path, environment: environment) == .bundle {
+                    if Self.isSymlink(path) {
+                        symlinkedApps.append(path)
+                        return
+                    }
                     switch readApp(at: path) {
-                    case let .listed(app):
+                    case let .listed(app, isSignatureRead):
                         if seenPaths.insert(app.bundlePath).inserted { apps.append(app) }
-                    case let .skipped(bundleID):
-                        if let bundleID { others.insert(bundleID) }
+                        if !isSignatureRead { others.append(UnlistedApp(bundleID: nil, signing: nil)) }
+                    case .skipped:
+                        if let other = unlistedApp(at: path) { others.append(other) }
                     }
                 } else if !parents.contains(path), AppLeftoverMatcher.entryKind(atPath: path) == .directory {
                     // e.g. /Applications/Microsoft Office/: not listed, but its apps' data is protected.
-                    others.formUnion(bundleIDs(inFolder: path))
+                    try collectUnlistedApps(inFolder: path, depth: 1, apps: &others, symlinks: &symlinkedApps)
                 }
             }
         }
 
         for relative in ["System/Applications", "System/Applications/Utilities"] {
-            others.formUnion(bundleIDs(inFolder: environment.systemPath(relative)))
+            // Apple's apps only share groups under Apple's own team IDs, so their (slow to read)
+            // signatures are not needed.
+            others += bundleIDs(inFolder: environment.systemPath(relative)).map {
+                UnlistedApp(bundleID: $0, signing: AppSigningInfo(teamID: nil))
+            }
         }
-        return AppDiscovery(apps: apps, otherKnownBundleIDs: others)
+
+        let listedPaths = apps.compactMap { Self.resolvedPath($0.bundlePath) }
+        var seenTargets = Set<String>()
+        for link in symlinkedApps {
+            try Task.checkCancellation()
+            // A link to a listed app, or to a helper inside one, is not a second app.
+            guard let target = Self.resolvedPath(link),
+                  !listedPaths.contains(where: { target == $0 || target.hasPrefix($0 + "/") }),
+                  seenTargets.insert(target).inserted,
+                  let other = unlistedApp(at: target)
+            else { continue }
+            others.append(other)
+        }
+        return AppDiscovery(apps: apps, otherApps: others)
+    }
+
+    /// Finds apps in a subfolder of an Applications folder. Never looks inside `.app` bundles or
+    /// follows symlinked folders.
+    private func collectUnlistedApps(
+        inFolder folder: String,
+        depth: Int,
+        apps: inout [UnlistedApp],
+        symlinks: inout [String]
+    ) throws {
+        try POSIXWalk.forEachEntry(in: folder) { name in
+            try Task.checkCancellation()
+            guard !name.hasPrefix(".") else { return }
+            let path = POSIXWalk.childPath(folder, name)
+            if (name as NSString).pathExtension.lowercased() == "app" {
+                if Self.isSymlink(path) {
+                    symlinks.append(path)
+                } else if let app = unlistedApp(at: path) {
+                    apps.append(app)
+                }
+            } else if depth < Self.maxSubfolderDepth, AppLeftoverMatcher.entryKind(atPath: path) == .directory {
+                try collectUnlistedApps(inFolder: path, depth: depth + 1, apps: &apps, symlinks: &symlinks)
+            }
+        }
+    }
+
+    private func unlistedApp(at path: String) -> UnlistedApp? {
+        guard AppLeftoverMatcher.entryKind(atPath: path) == .directory else { return nil }
+        let id = Self.readInfoPlist(bundlePath: path)?["CFBundleIdentifier"] as? String
+        return UnlistedApp(
+            bundleID: id.flatMap { AppOwnedLocation.isValidBundleID($0) ? $0 : nil },
+            signing: signingInfoProvider(path)
+        )
+    }
+
+    private static func isSymlink(_ path: String) -> Bool {
+        guard case let .success(st) = POSIXWalk.lstatEntry(path) else { return false }
+        return (st.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    private static func resolvedPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// Measures the bundle and every leftover. Container data excludes the container's caches,
@@ -167,32 +250,33 @@ public struct AppInventoryScanner: Sendable {
     // MARK: - Bundle reading
 
     enum ReadResult {
-        case listed(InstalledApp)
-        case skipped(bundleID: String?)
+        case listed(InstalledApp, isSignatureRead: Bool)
+        case skipped
     }
 
     func readApp(at rawPath: String) -> ReadResult {
         let path = PathValidator.normalize(rawPath)
         guard case let .success(st) = POSIXWalk.lstatEntry(path), (st.st_mode & S_IFMT) == S_IFDIR else {
-            return .skipped(bundleID: nil)
+            return .skipped
         }
         guard let info = Self.readInfoPlist(bundlePath: path),
               let bundleID = info["CFBundleIdentifier"] as? String,
               AppOwnedLocation.isValidBundleID(bundleID)
-        else { return .skipped(bundleID: nil) }
+        else { return .skipped }
 
         if let packageType = info["CFBundlePackageType"] as? String, packageType != "APPL" {
-            return .skipped(bundleID: bundleID)
+            return .skipped
         }
         // Apple's own apps live on the sealed, read-only system volume (or behind Cryptex symlinks).
         if AppMetadataReaders.isOnReadOnlyVolume(path) {
-            return .skipped(bundleID: bundleID)
+            return .skipped
         }
 
         let name = (path as NSString).lastPathComponent
         let displayName = String(name.dropLast(4))
         let version = (info["CFBundleShortVersionString"] as? String) ?? (info["CFBundleVersion"] as? String)
         let isAppStore = AppLeftoverMatcher.entryKind(atPath: path + "/Contents/_MASReceipt/receipt") == .file
+        let signing = signingInfoProvider(path)
 
         return .listed(InstalledApp(
             bundlePath: path,
@@ -200,10 +284,10 @@ public struct AppInventoryScanner: Sendable {
             bundleID: bundleID,
             version: version?.trimmingCharacters(in: .whitespacesAndNewlines),
             lastUsed: lastUsedProvider(path),
-            signing: signingInfoProvider(path) ?? AppSigningInfo(teamID: nil),
+            signing: signing ?? AppSigningInfo(teamID: nil),
             isAppStore: isAppStore,
             removability: removability(path: path, bundleID: bundleID, owner: st.st_uid, isAppStore: isAppStore)
-        ))
+        ), isSignatureRead: signing != nil)
     }
 
     /// Sweepit only moves bundles the user can move themselves; it never asks for admin rights.

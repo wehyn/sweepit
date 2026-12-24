@@ -316,6 +316,124 @@ struct AppLeftoverMatchingTests {
         #expect(try app(apps, "com.ms.excel").folders.isEmpty)
     }
 
+    @Test("Leaves a group container alone when an app that isn't listed also uses it", arguments: [
+        "Applications/Suite", "Applications/Suite/Tools/Extra/1.0"
+    ])
+    func groupSharedWithNestedApp(folder: String) async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        try fx.makeApp(in: fx.sys.appendingPathComponent(folder), name: "Hidden", bundleID: "com.suite.hidden")
+        let signing = [
+            "Foo.app": AppSigningInfo(teamID: "ABCDE12345", applicationGroups: ["ABCDE12345.shared", "ABCDE12345.own"]),
+            "Hidden.app": AppSigningInfo(teamID: "ABCDE12345", applicationGroups: ["ABCDE12345.Shared", "ABCDE12345.com.foo.bar"])
+        ]
+        try fx.writeHome("Library/Group Containers/ABCDE12345.shared/a")
+        try fx.writeHome("Library/Group Containers/ABCDE12345.com.foo.bar/a")
+        try fx.writeHome("Library/Group Containers/ABCDE12345.own/a")
+
+        let apps = try await fx.inventory(fx.scanner(signing: signing))
+        #expect(apps.map(\.bundleID) == ["com.foo.bar"])
+        #expect(try app(apps, "com.foo.bar").folders.map(\.path) == [fx.homePath("Library/Group Containers/ABCDE12345.own")])
+    }
+
+    @Test("Never searches inside app bundles for unlisted apps")
+    func skipsAppsInsideBundles() throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        let outer = try fx.makeApp(in: fx.sys.appendingPathComponent("Applications/Suite"), name: "Outer", bundleID: "com.suite.outer")
+        try fx.makeApp(in: URL(fileURLWithPath: outer + "/Contents/Library"), name: "Inner", bundleID: "com.suite.inner")
+        #expect(try fx.scanner().discover().otherKnownBundleIDs == ["com.suite.outer"])
+    }
+
+    @Test("Protects the data of an app reached through a symlink, without listing it")
+    func symlinkedApp() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        let target = try fx.makeApp(in: fx.root.appendingPathComponent("elsewhere"), name: "Canary", bundleID: "com.foo.bar.canary")
+        try FileManager.default.createSymbolicLink(
+            atPath: fx.sys.appendingPathComponent("Applications/Canary.app").path,
+            withDestinationPath: target
+        )
+        let signing = [
+            "Foo.app": AppSigningInfo(teamID: "ABCDE12345", applicationGroups: ["ABCDE12345.shared"]),
+            "Canary.app": AppSigningInfo(teamID: "ABCDE12345", applicationGroups: ["ABCDE12345.shared"])
+        ]
+        try fx.writeHome("Library/Group Containers/ABCDE12345.shared/a")
+        try fx.writeHome("Library/Application Support/com.foo.bar.canary/a")
+        try fx.writeHome("Library/Application Support/com.foo.bar/a")
+
+        let apps = try await fx.inventory(fx.scanner(signing: signing))
+        #expect(apps.map(\.bundleID) == ["com.foo.bar"])
+        #expect(try app(apps, "com.foo.bar").folders.map(\.path) == [fx.homePath("Library/Application Support/com.foo.bar")])
+    }
+
+    @Test("A symlink to a listed app, or to a helper inside it, doesn't make that app's data ambiguous")
+    func symlinkToListedApp() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        let foo = try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        let helper = try fx.makeApp(in: URL(fileURLWithPath: foo + "/Contents/Helpers"), name: "Helper", bundleID: "com.foo.bar.helper")
+        for (link, target) in [("Foo Link", foo), ("Helper", helper)] {
+            try FileManager.default.createSymbolicLink(
+                atPath: fx.home.appendingPathComponent("Applications/\(link).app").path,
+                withDestinationPath: target
+            )
+        }
+        let info = AppSigningInfo(teamID: "ABCDE12345", applicationGroups: ["ABCDE12345.shared"])
+        try fx.writeHome("Library/Group Containers/ABCDE12345.shared/a")
+        try fx.writeHome("Library/Application Support/com.foo.bar/a")
+        try fx.writeHome("Library/Caches/com.foo.bar.helper/a")
+
+        let scanner = fx.scanner(signing: ["Foo.app": info, "Foo Link.app": info, "Helper.app": info])
+        let apps = try await fx.inventory(scanner)
+        #expect(apps.map(\.bundlePath) == [foo])
+        #expect(try app(apps, "com.foo.bar").folders.count == 3)
+        #expect(try scanner.discover().otherApps.isEmpty)
+    }
+
+    @Test("An unreadable signature blocks groups matched only by entitlement, not those matched by name", arguments: [
+        "Applications", "Applications/Suite"
+    ])
+    func unreadableSignature(folder: String) async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        try fx.makeApp(in: fx.sys.appendingPathComponent(folder), name: "Unknown", bundleID: "com.unknown.app")
+        try fx.writeHome("Library/Group Containers/ABCDE12345.shared/a")
+        try fx.writeHome("Library/Group Containers/ABCDE12345.com.foo.bar/a")
+
+        let signing = ["Foo.app": AppSigningInfo(teamID: "ABCDE12345", applicationGroups: ["ABCDE12345.shared"])]
+        let foo = try app(try await fx.inventory(fx.scanner(signing: signing)), "com.foo.bar")
+        #expect(foo.folders.map(\.path) == [fx.homePath("Library/Group Containers/ABCDE12345.com.foo.bar")])
+    }
+
+    @Test("Leaves a LaunchAgent alone when it is also associated with another known app")
+    func sharedLaunchAgent() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        try fx.makeApp(name: "Other", bundleID: "com.other.app")
+        try fx.makeApp(in: fx.sys.appendingPathComponent("Applications/Suite"), name: "Nested", bundleID: "com.suite.nested")
+        try fx.writeLaunchAgent("com.foo.bar.a.plist", ["AssociatedBundleIdentifiers": ["com.foo.bar", "com.other.app"]])
+        try fx.writeLaunchAgent("com.foo.bar.b.plist", ["AssociatedBundleIdentifiers": "com.suite.nested"])
+        let own = [
+            try fx.writeLaunchAgent("com.foo.bar.c.plist", ["AssociatedBundleIdentifiers": ["com.foo.bar"]]),
+            try fx.writeLaunchAgent("com.foo.bar.d.plist", ["AssociatedBundleIdentifiers": ["com.not.installed"]])
+        ]
+
+        let apps = try await fx.inventory()
+        #expect(Set(try app(apps, "com.foo.bar").folders.map(\.path)) == Set(own))
+        #expect(try app(apps, "com.other.app").folders.isEmpty)
+    }
+
     @Test("Matches LaunchAgents by name, Label, AssociatedBundleIdentifiers or a program inside the bundle")
     func launchAgents() async throws {
         let fx = try AppsFixture()
@@ -359,6 +477,68 @@ struct AppActionTests {
         let summary = await fx.run(item, app: foo, engine: fx.engine(running: ["com.foo.bar"]))
         #expect(summary.outcomes.allSatisfy { $0.disposition == .skipped })
         #expect(exists(cache))
+    }
+
+    @Test("Blocks both actions while a process runs from inside the bundle, and says which one")
+    func backgroundHelperBlock() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        let bundle = try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        try fx.writeHome("Library/Caches/com.foo.bar/a")
+        let foo = try app(try await fx.inventory(), "com.foo.bar")
+        func blocks(_ paths: [String]) -> [AppActionBlock?] {
+            [AppAction.clearCache, .uninstall].map {
+                AppActionPlanner.block(for: $0, app: foo, runningBundleIDs: [], runningExecutablePaths: paths)
+            }
+        }
+        #expect(blocks([bundle, bundle + "let/Contents/MacOS/x", "/usr/bin/tail"]) == [nil, nil])
+
+        let helper = bundle + "/Contents/MacOS/foo-helper"
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: helper)
+        // macOS kills copies of its own tools unless they are signed again.
+        let codesign = Process()
+        codesign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        codesign.arguments = ["-f", "-s", "-", helper]
+        codesign.standardError = FileHandle.nullDevice
+        try codesign.run()
+        codesign.waitUntilExit()
+        try #require(codesign.terminationStatus == 0)
+        // Only mentions the bundle in its arguments, so it must not count.
+        let bystander = Process()
+        bystander.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        bystander.arguments = ["-f", bundle + "/Contents/Info.plist"]
+        bystander.standardOutput = FileHandle.nullDevice
+        try bystander.run()
+        defer { bystander.terminate() }
+        #expect(blocks(PathsInUse.liveExecutablePaths()) == [nil, nil])
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: helper)
+        process.arguments = ["20"]
+        try process.run()
+        defer { process.terminate() }
+        let expected = AppActionBlock.helperRunning(appName: "Foo", helperName: "foo-helper")
+        #expect(blocks(PathsInUse.liveExecutablePaths()) == [expected, expected])
+        #expect(process.isRunning)
+        #expect(expected.message.contains("foo-helper"))
+    }
+
+    @Test("The uninstall preview counts container caches in the container's row, and totals stay the same")
+    func uninstallSizeIncludesContainerCaches() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        try fx.writeHome("Library/Containers/com.foo.bar/Data/Documents/state", bytes: 12_000)
+        try fx.writeHome("Library/Containers/com.foo.bar/Data/Library/Caches/blob", bytes: 200_000)
+        let foo = try app(try await fx.inventory(), "com.foo.bar")
+
+        let container = try #require(AppActionPlanner.uninstallCandidates(for: foo).first { $0.location == .container })
+        let onDisk = try DirectoryWalker().measure(at: container.path).allocatedBytes
+        #expect(container.bytes == onDisk)
+        #expect(AppActionPlanner.uninstallItem(for: foo).bytes == foo.totalBytes)
+        #expect(foo.dataBytes + foo.cacheBytes == onDisk, "The inventory still counts caches once")
     }
 
     @Test("Cache clear targets only caches, deletes them, and empties the container caches in place")

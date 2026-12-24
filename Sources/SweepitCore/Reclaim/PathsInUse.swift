@@ -13,7 +13,23 @@ public enum PathsInUse {
         let home = NSHomeDirectory()
         return (executablePaths() + psCommandLines())
             .filter { $0.contains(home) || $0.contains("/var/folders/") }
-            .map { $0.replacingOccurrences(of: "/private/var/", with: "/var/") }
+            .map(withoutPrivateVar)
+    }
+
+    /// Paths of every running executable, wherever it lives. Unlike command lines, these never
+    /// include a path that a process was only given as an argument.
+    public static func liveExecutablePaths() -> [String] {
+        executablePaths().map(withoutPrivateVar)
+    }
+
+    /// The first of `executablePaths` (from `liveExecutablePaths()`) that is inside the bundle.
+    public static func executable(inside bundlePath: String, executablePaths: [String]) -> String? {
+        let prefix = withoutPrivateVar(bundlePath) + "/"
+        return executablePaths.first { $0.hasPrefix(prefix) }
+    }
+
+    private static func withoutPrivateVar(_ path: String) -> String {
+        path.replacingOccurrences(of: "/private/var/", with: "/var/")
     }
 
     /// `true` when any command line mentions `path` itself or something inside it.
