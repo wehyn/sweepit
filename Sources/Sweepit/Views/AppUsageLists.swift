@@ -92,17 +92,18 @@ private struct AppMemoryRow: View {
 
     var body: some View {
         let phase = quitter.phase(for: app)
+        let isClosed = app.isClosed || phase == .closed
         HStack(spacing: 0) {
             PanelRow(title: app.name, subtitle: status(phase)) {
                 AppUsageIcon(bundlePath: app.bundlePath)
             } trailing: {
-                if !app.isClosed {
+                if !isClosed {
                     RowValue(text: ByteFormatting.memory(from: app.memoryBytes))
                 }
             }
             .accessibilityElement(children: .combine)
 
-            if app.canQuit {
+            if app.canQuit, !isClosed {
                 action(phase)
                     .fixedSize()
                     .padding(.trailing, SweepitTokens.cardPadding)
@@ -126,7 +127,7 @@ private struct AppMemoryRow: View {
             Button("Force quit…") { quitter.requestForceQuit(app) }
                 .panelButton(.row)
                 .accessibilityLabel("Force quit \(app.name)…")
-        case .failed, nil:
+        case .failed, .closed, nil:
             Button("Quit") { quitter.quit(app) }
                 .panelButton(.row)
                 .help("Quit \(app.name)")
@@ -141,6 +142,7 @@ private struct AppMemoryRow: View {
         case .forceQuitting: "Force quitting…"
         case .stillOpen: "Still open, may need an answer"
         case .failed: "Couldn't be quit"
+        case .closed: "Closed"
         case nil: nil
         }
     }

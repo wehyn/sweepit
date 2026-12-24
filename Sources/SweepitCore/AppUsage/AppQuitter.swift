@@ -40,6 +40,8 @@ public final class AppQuitter {
         case stillOpen
         case forceQuitting
         case failed
+        /// Has closed, which the next reading of the running apps will confirm.
+        case closed
     }
 
     private struct Attempt {
@@ -129,8 +131,9 @@ public final class AppQuitter {
             }
             guard attempts[app.id]?.id == attempt.id else { return }
             guard isOpen(app) else {
-                attempts[app.id] = nil
+                attempts[app.id]?.phase = .closed
                 if pendingForceQuit?.id == app.id { pendingForceQuit = nil }
+                expire(attempt.id, of: app.id)
                 return
             }
             attempts[app.id]?.phase = ifStillOpen
@@ -140,7 +143,9 @@ public final class AppQuitter {
 
     private func expire(_ attemptID: UUID, of appID: AppResourceUsage.ID) {
         Task { [weak self, resultLifetime] in
-            try? await Task.sleep(for: resultLifetime)
+            repeat {
+                try? await Task.sleep(for: resultLifetime)
+            } while self?.pendingForceQuit?.id == appID
             guard let self, attempts[appID]?.id == attemptID else { return }
             attempts[appID] = nil
         }

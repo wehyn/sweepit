@@ -87,7 +87,8 @@ struct AppUsageGroupingTests {
         let service = "/Library/Services/Thing.service"
         let processes = [process(1, sync + "/Contents/MacOS/Sync", 10), process(2, foo + "/Contents/MacOS/Agent", 5),
                          process(3, foo + "/Contents/MacOS/Foo", 100), process(4, service + "/Contents/MacOS/Thing", 1)]
-        let background = [running(1, "Sync", sync, regular: false), running(4, "Thing", service, regular: false)]
+        let background = [running(1, "Sync", sync, regular: false), running(4, "Thing", service, regular: false),
+                          running(2, "Agent", foo + "/Contents/Frameworks/Bar.framework", regular: false)]
         let closed = snapshot(processes, background)
         #expect(closed.apps.isEmpty)
         #expect(closed.otherMemoryBytes == 116)
@@ -256,7 +257,7 @@ struct AppQuitterTests {
         AppResourceUsage(bundlePath: path, name: "Foo", memoryBytes: 1, cpuPercent: 0, instances: instances, isProtected: isProtected)
     }
 
-    @Test("A normal quit closes every copy and leaves no state behind")
+    @Test("A normal quit closes every copy, and opening the app again starts afresh")
     func quitsNormally() async {
         let second = AppInstance(pid: 700_002, startTime: 6, bundleID: "com.example.foo")
         fake.open = [instance.pid: instance, second.pid: second]
@@ -268,7 +269,10 @@ struct AppQuitterTests {
         await task?.value
         #expect(fake.quits == [instance.pid, second.pid])
         #expect(fake.forceQuits.isEmpty)
-        #expect(quitter.phase(for: foo) == nil)
+        // Not back to a plain Quit button before the list has caught up.
+        #expect(quitter.phase(for: foo) == .closed)
+        let reopened = AppInstance(pid: 700_009, startTime: 9, bundleID: "com.example.foo")
+        #expect(quitter.phase(for: app([reopened])) == nil)
     }
 
     @Test("A refused quit offers force quit, which only happens once confirmed")
@@ -293,7 +297,7 @@ struct AppQuitterTests {
         #expect(quitter.pendingForceQuit == foo)
         await quitter.confirmForceQuit()?.value
         #expect(fake.forceQuits == [instance.pid])
-        #expect(quitter.phase(for: foo) == nil)
+        #expect(quitter.phase(for: foo) == .closed)
     }
 
     @Test("Withdraws the force quit question once the app has closed by itself")

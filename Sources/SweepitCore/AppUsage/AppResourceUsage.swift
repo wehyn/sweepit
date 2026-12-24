@@ -194,12 +194,11 @@ public enum AppUsageGrouping {
     }
 
     /// The app's own bundle: the innermost `.app` around its executable. The path of the process comes first
-    /// because macOS may report the bundle under another spelling. Extensions and services inside an app
-    /// can run while the app is closed, so they don't count as the app being open.
+    /// because macOS may report the bundle under another spelling. Extensions, services and helpers inside
+    /// an app report a bundle of their own; they can run while the app is closed, so they don't count.
     private static func bundleRoot(of app: RunningApp, executablePath: String?) -> String? {
-        let bundles = ancestors(of: executablePath ?? "") + [app.bundlePath ?? ""]
-        guard !bundles.contains(where: { $0.hasSuffix(".xpc") || $0.hasSuffix(".appex") }) else { return nil }
-        return bundles.dropLast().last { $0.hasSuffix(".app") } ?? app.bundlePath.flatMap { $0.hasSuffix(".app") ? $0 : nil }
+        guard let bundlePath = app.bundlePath, bundlePath.hasSuffix(".app") else { return nil }
+        return ancestors(of: executablePath ?? "").last { $0.hasSuffix(".app") } ?? bundlePath
     }
 
     /// Folders containing `path`, outermost first.
