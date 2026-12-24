@@ -76,8 +76,9 @@ struct HomePageView: View {
         guard model.totalReclaimableBytes > 0 else {
             return model.isScanning ? "Nothing found yet" : "Nothing to clean right now"
         }
-        let count = model.scanSnapshot.cleanableItemCount
-        return "\(ByteFormatting.string(from: model.totalReclaimableBytes)) to clean in \(count) \(count == 1 ? "place" : "places")"
+        let selected = model.selectionTotals
+        guard selected.itemCount > 0 else { return "Nothing selected" }
+        return "\(ByteFormatting.string(from: selected.bytes)) to clean in \(selected.itemCount) \(selected.itemCount == 1 ? "place" : "places")"
     }
 
     private var tierRows: some View {
