@@ -47,7 +47,7 @@ final class AppsTabState {
 
 extension AppModel {
     var isShowingApps: Bool {
-        selectedTab == .explore && exploreSubtab == .apps
+        page == .applications
     }
 
     /// Starts the inventory the first time the Apps subtab is shown.

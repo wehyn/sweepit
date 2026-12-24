@@ -19,8 +19,8 @@ struct ConfirmationContext {
     var pathPicker: PathPicker?
 }
 
-/// Confirmation sheet showing exact targets, risk badges, running-app warnings,
-/// and live cleaning progress before executing the single validated delete path.
+/// Last step before anything is removed: exact targets, risk badges and running-app warnings.
+/// App actions also show their progress here; a normal clean reports it in the Clean bar.
 struct CleanConfirmationSheet: View {
     let items: [ScanItem]
     let trashReviewItems: Bool
@@ -37,8 +37,17 @@ struct CleanConfirmationSheet: View {
         items.reduce(0) { $0 + $1.bytes }
     }
 
-    private var reviewBytes: Int64 {
-        items.filter { $0.risk == .review }.reduce(0) { $0 + $1.bytes }
+    /// Same rule as `ReclaimEngine`: only Review items can go to the Trash.
+    private func movesToTrash(_ item: ScanItem) -> Bool {
+        item.risk == .review && (trashReviewItems || item.alwaysMovesToTrash)
+    }
+
+    private var trashedBytes: Int64 {
+        items.filter(movesToTrash).reduce(0) { $0 + $1.bytes }
+    }
+
+    private var deletedBytes: Int64 {
+        totalBytes - trashedBytes
     }
 
     private var hasAdminItems: Bool {
@@ -50,92 +59,79 @@ struct CleanConfirmationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(context?.title ?? "Confirm clean") · \(ByteFormatting.string(from: totalBytes))")
-                    .font(.system(size: 15, weight: .semibold))
+                Text(titleText)
+                    .font(.title2.weight(.bold))
+                    .monospacedDigit()
+                    .accessibilityAddTraits(.isHeader)
                 Text(context?.subtitle ?? subtitleText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                    .foregroundStyle(SweepitColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, SweepitTokens.headingInset)
 
             if !runningAppConflicts.isEmpty {
                 runningAppBanner
             }
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if let picker = context?.pathPicker {
-                        ForEach(Array(picker.candidates.enumerated()), id: \.element.id) { index, child in
-                            if index > 0 {
-                                Divider()
-                                    .padding(.leading, 10)
-                            }
-                            pathPickerRow(child, picker: picker)
-                        }
-                    } else {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            if index > 0 {
-                                Divider()
-                                    .padding(.leading, 10)
-                            }
-                            itemRow(item)
-                        }
-                    }
+            targetList
+
+            Group {
+                if isCleaning {
+                    progressView
+                } else {
+                    footnote
                 }
             }
-            .frame(maxHeight: 245)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(SweepitColor.cardFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(SweepitColor.hairline, lineWidth: 0.5)
-            )
+            .padding(.horizontal, SweepitTokens.headingInset)
 
-            if isCleaning {
-                cleaningProgressBar
-            } else {
-                safetyFootnote
-            }
+            buttons
+        }
+        .padding(20)
+        .frame(width: 400)
+    }
 
-            HStack(spacing: 8) {
-                Button(copied ? "Copied!" : "Copy plan") {
-                    copyPlanToPasteboard()
-                }
-                .buttonStyle(.link)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(isCleaning)
-
-                Spacer()
-
-                Button("Cancel", action: onCancel)
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(isCleaning)
-                    .keyboardShortcut(.cancelAction)
-
-                Button(action: onConfirm) {
-                    HStack(spacing: 6) {
-                        if isCleaning {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                        Text(primaryButtonTitle)
-                            .monospacedDigit()
+    private var targetList: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if let picker = context?.pathPicker {
+                    ForEach(Array(picker.candidates.enumerated()), id: \.element.id) { index, child in
+                        if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
+                        pathPickerRow(child, picker: picker)
+                    }
+                } else {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
+                        itemRow(item)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(SweepitColor.safeButton)
-                .controlSize(.regular)
-                .disabled(isCleaning || items.isEmpty || totalTargetCount == 0)
-                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
-        .frame(width: 416)
+        // As tall as its rows, up to a limit, so a short list leaves no empty card.
+        .frame(maxHeight: 230)
+        .fixedSize(horizontal: false, vertical: true)
+        .sweepitCard(padding: 0)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            Button(action: onCancel) {
+                Text("Cancel").frame(maxWidth: .infinity)
+            }
+            .panelButton(.secondary)
+            .disabled(isCleaning)
+            .keyboardShortcut(.cancelAction)
+
+            Button(action: onConfirm) {
+                Text(isCleaning ? context?.progressVerb ?? "Cleaning…" : context?.confirmVerb ?? "Clean")
+                    .frame(maxWidth: .infinity)
+            }
+            .panelButton(.primary)
+            .disabled(isCleaning || totalTargetCount == 0)
+            .keyboardShortcut(.defaultAction)
+        }
     }
 
     private var runningAppBanner: some View {
@@ -143,30 +139,12 @@ struct CleanConfirmationSheet: View {
         let appList = names.prefix(3).joined(separator: ", ")
         let suffix = names.count > 3 ? " and \(names.count - 3) more" : ""
 
-        return HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(SweepitColor.review)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Some items are in use")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text("\(appList)\(suffix) \(names.count == 1 ? "is" : "are") in use right now and will be skipped.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(SweepitColor.review.opacity(0.11))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(SweepitColor.review.opacity(0.28), lineWidth: 0.5)
-        )
+        return NoticeCard(
+            systemImage: "exclamationmark",
+            color: SweepitColor.review,
+            title: "Some items are in use",
+            message: "\(appList)\(suffix) \(names.count == 1 ? "is" : "are") open and will be skipped, so less may be cleaned."
+        ) { EmptyView() }
     }
 
     private func itemRow(_ item: ScanItem) -> some View {
@@ -176,66 +154,44 @@ struct CleanConfirmationSheet: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(item.title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
-
-                Text(badge.label)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(badge.color)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        Capsule().fill(badge.color.opacity(0.15))
-                    )
-
+                BadgeText(badge.label, color: badge.color)
                 if item.requiresAdmin {
-                    HStack(spacing: 2) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 8.5))
-                        Text("Admin")
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(SweepitColor.controlFill))
+                    BadgeText("Admin", systemImage: "lock.fill", color: SweepitColor.manual)
                 }
-
                 if !itemConflicts.isEmpty {
-                    Text(item.children.isEmpty || itemConflicts.count == item.children.count ? "Running · will skip" : "\(itemConflicts.count) running")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(SweepitColor.review)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(SweepitColor.review.opacity(0.14)))
+                    let skipsAll = item.children.isEmpty || itemConflicts.count == item.children.count
+                    BadgeText(skipsAll ? "Open, will skip" : "\(itemConflicts.count) open", color: SweepitColor.review)
                 }
-
-                Spacer()
-
-                Text(ByteFormatting.string(from: item.bytes))
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
+                Spacer(minLength: 4)
+                RowValue(text: ByteFormatting.string(from: item.bytes))
             }
 
             Text(actionDescription(for: item))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(.subheadline)
+                .foregroundStyle(SweepitColor.muted)
 
             ForEach(item.targetPaths.prefix(3), id: \.self) { path in
-                Text(abbreviatedPath(path))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                pathText(path)
             }
             if item.targetPaths.count > 3 {
-                Text("+\(item.targetPaths.count - 3) more paths")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                Text("and \(item.targetPaths.count - 3) more. Copy Plan lists them all.")
+                    .font(.subheadline)
+                    .foregroundStyle(SweepitColor.muted)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .padding(.vertical, 10)
+    }
+
+    private func pathText(_ path: String) -> some View {
+        Text(abbreviatedPath(path))
+            .font(.system(.subheadline, design: .monospaced))
+            .foregroundStyle(SweepitColor.muted)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(path)
     }
 
     private var totalTargetCount: Int {
@@ -250,37 +206,24 @@ struct CleanConfirmationSheet: View {
         let isLocked = picker.lockedPaths.contains(child.path)
         let isSelected = isLocked || selectedPaths.contains(child.path)
 
-        return HStack(alignment: .top, spacing: 8) {
-            Button {
-                picker.onToggle(child)
-            } label: {
-                Image(systemName: isLocked ? "lock.square.fill" : (isSelected ? "checkmark.square.fill" : "square"))
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(isSelected ? SweepitColor.review : Color.secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(isLocked || isCleaning)
-            .help(isLocked ? "The app itself is always removed" : (isSelected ? "Keep this item" : "Remove this item"))
+        return HStack(spacing: 10) {
+            TickBox(title: child.title, state: isSelected ? .all : .none) { picker.onToggle(child) }
+                .disabled(isLocked || isCleaning)
+                .help(isLocked ? "The app itself is always removed" : (isSelected ? "Keep this item" : "Remove this item"))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(child.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                Text(abbreviatedPath(child.path))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                pathText(child.path)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(ByteFormatting.adaptive(from: child.bytes))
-                .font(.system(size: 11.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(isSelected ? .primary : .secondary)
+            RowValue(text: ByteFormatting.adaptive(from: child.bytes))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .opacity(isSelected ? 1 : 0.7)
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
         .onTapGesture {
             if !isLocked && !isCleaning {
@@ -289,64 +232,44 @@ struct CleanConfirmationSheet: View {
         }
     }
 
-    private var cleaningProgressBar: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(progress?.currentItemTitle.isEmpty == false ? "\(context == nil ? "Cleaning" : "Processing") \(progress!.currentItemTitle)…" : "Finishing up…")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-                Spacer()
-                if let progress, progress.bytesFreedSoFar > 0 {
-                    Text("Removed \(ByteFormatting.string(from: progress.bytesFreedSoFar))")
-                        .font(.system(size: 11))
-                        .monospacedDigit()
-                        .foregroundStyle(SweepitColor.safe)
-                }
-            }
-            if let progress, progress.totalTargets > 0 {
-                ProgressView(
-                    value: Double(min(progress.completedTargets, progress.totalTargets)),
-                    total: Double(progress.totalTargets)
-                )
-                .tint(SweepitColor.safe)
-            } else {
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(SweepitColor.safe)
-            }
+    private var progressView: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(progress.flatMap { $0.currentItemTitle.isEmpty ? nil : "\($0.currentItemTitle)…" } ?? "Finishing up…")
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+            LevelBar(fraction: progress.map { Double($0.completedTargets) / Double(max(1, $0.totalTargets)) } ?? 0)
         }
     }
 
-    private var safetyFootnote: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(SweepitColor.safe)
-            Text(context?.footnote ?? (hasAdminItems
-                 ? "Every path is verified before removal. Protected roots & symlinks are blocked. Admin items prompt once."
-                 : "Every path is verified before removal. Protected roots & symlinks are blocked and all runs are logged."))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+    private var footnote: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(context?.footnote ?? "Every path is checked before removal, and protected folders and symlinks are refused. All runs are logged.\(hasAdminItems ? " Admin items ask for your password once." : "")")
+                .font(.subheadline)
+                .foregroundStyle(SweepitColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(copied ? "Copied" : "Copy Plan") { copyPlanToPasteboard() }
+                .buttonStyle(.link)
+                .fixedSize()
+                .help("Copy the full list of paths")
         }
     }
 
-    private var primaryButtonTitle: String {
-        if isCleaning {
-            return context?.progressVerb ?? "Freeing…"
-        }
-        return "\(context?.confirmVerb ?? "Free") \(ByteFormatting.string(from: totalBytes))"
+    private var titleText: String {
+        let size = ByteFormatting.string(from: totalBytes)
+        guard let context else { return "Clean \(size)?" }
+        return "\(context.title), \(size)"
     }
 
     private var subtitleText: String {
-        if reviewBytes > 0 {
-            if trashReviewItems || items.allSatisfy({ $0.risk != .review || $0.alwaysMovesToTrash }) {
-                return "Review items (\(ByteFormatting.string(from: reviewBytes))) move to Trash so you can put them back. Safe caches rebuild automatically."
-            }
-            let buildNote = items.contains(where: \.alwaysMovesToTrash) ? " Project build folders still move to Trash." : ""
-            return "Review items (\(ByteFormatting.string(from: reviewBytes))) will be removed directly (Trash review items is off in Settings).\(buildNote)"
+        var sentences: [String] = []
+        if deletedBytes > 0 {
+            sentences.append("\(ByteFormatting.string(from: deletedBytes)) is deleted for good.")
         }
-        return "Safe caches and temporary files will be cleared while preserving system container folders."
+        if trashedBytes > 0 {
+            sentences.append("\(ByteFormatting.string(from: trashedBytes)) goes to the Trash and takes up space until you empty it.")
+        }
+        return sentences.joined(separator: " ")
     }
 
     private func riskBadge(for item: ScanItem) -> (label: String, color: Color) {
@@ -354,9 +277,9 @@ struct CleanConfirmationSheet: View {
         case .safe:
             return ("Safe", SweepitColor.safe)
         case .review:
-            return (trashReviewItems || item.alwaysMovesToTrash ? "Trash" : "Review", SweepitColor.review)
+            return (trashReviewItems || item.alwaysMovesToTrash ? "To Trash" : "Review", SweepitColor.review)
         case .manual:
-            return ("macOS", .secondary)
+            return ("macOS", SweepitColor.manual)
         }
     }
 
@@ -365,25 +288,25 @@ struct CleanConfirmationSheet: View {
             if item.alwaysMovesToTrash {
                 let count = item.children.count
                 let folders = count == 1 ? "1 build folder" : "\(count) build folders"
-                return "Moves \(folders) to Trash (recoverable)"
+                return "Moves \(folders) to the Trash"
             }
             if item.requiresAdmin {
                 return trashReviewItems
-                    ? "User devices move to Trash · system images require admin approval"
-                    : "Clears contents · system images require admin approval"
+                    ? "User devices go to the Trash. System images need admin approval"
+                    : "Clears the contents. System images need admin approval"
             }
             return trashReviewItems
-                ? "Moves to Trash (recoverable)"
-                : "Deletes permanently"
+                ? "Moves to the Trash"
+                : "Deleted for good"
         }
         if !item.children.isEmpty {
             let count = item.children.count
             return count == 1 ? "Removes 1 selected cache folder" : "Removes \(count) selected cache folders"
         }
         if item.id == "user-logs" {
-            return "Removes old log files · preserves ~/Library/Logs"
+            return "Removes old log files and keeps ~/Library/Logs"
         }
-        return "Clears contents · preserves container folder"
+        return "Clears the contents and keeps the folder"
     }
 
     private func abbreviatedPath(_ path: String) -> String {
@@ -407,5 +330,31 @@ struct CleanConfirmationSheet: View {
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
         }
+    }
+}
+
+/// Small flat label such as "Safe" or "To Trash". Text stays in the primary colour for contrast.
+private struct BadgeText: View {
+    let text: String
+    let systemImage: String?
+    let color: Color
+
+    init(_ text: String, systemImage: String? = nil, color: Color) {
+        self.text = text
+        self.systemImage = systemImage
+        self.color = color
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let systemImage {
+                Image(systemName: systemImage).font(.caption2)
+            }
+            Text(text).font(.subheadline.weight(.medium))
+        }
+        .fixedSize()
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.24), in: Capsule())
     }
 }

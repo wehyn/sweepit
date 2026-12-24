@@ -231,7 +231,7 @@ public struct OtherUserCachesProbe: StorageProbe {
             ScanItem(
                 id: id,
                 title: "Other user caches",
-                subtitle: "\(folderLabel) in ~/Library/Caches · click to inspect",
+                subtitle: "\(folderLabel) in ~/Library/Caches",
                 risk: .safe,
                 category: .caches,
                 bytes: totalBytes,
@@ -422,7 +422,7 @@ public struct DownloadsInstallersProbe: StorageProbe {
             ScanItem(
                 id: id,
                 title: "Installer files",
-                subtitle: "\(countLabel) (.dmg / .pkg) in Downloads · click to inspect",
+                subtitle: "\(countLabel) (.dmg / .pkg) in Downloads",
                 risk: .review,
                 category: .downloads,
                 bytes: summary.allocatedBytes,

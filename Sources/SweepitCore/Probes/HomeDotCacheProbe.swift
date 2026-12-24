@@ -95,7 +95,7 @@ public struct HomeDotCacheProbe: StorageProbe {
                 ScanItem(
                     id: Self.safeItemID,
                     title: "Package & tool caches (~/.cache)",
-                    subtitle: "\(label) in ~/.cache · click to inspect",
+                    subtitle: "\(label) in ~/.cache",
                     risk: .safe,
                     category: .developer,
                     bytes: safeBytes,
@@ -119,7 +119,7 @@ public struct HomeDotCacheProbe: StorageProbe {
                 ScanItem(
                     id: Self.reviewItemID,
                     title: "Models & runtimes (~/.cache)",
-                    subtitle: "\(label) in ~/.cache · click to inspect",
+                    subtitle: "\(label) in ~/.cache",
                     risk: .review,
                     category: .developer,
                     bytes: reviewBytes,

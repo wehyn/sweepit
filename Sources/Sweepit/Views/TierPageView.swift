@@ -1,0 +1,127 @@
+import SweepitCore
+import SwiftUI
+
+/// Everything found in one risk tier, with tick boxes for the tiers Sweepit can clean.
+struct TierPageView: View {
+    @Bindable var model: AppModel
+    let tier: RiskTier
+
+    @State private var conflicts: [RunningAppConflict] = []
+
+    private var items: [ScanItem] { model.scanSnapshot.items(for: tier) }
+
+    var body: some View {
+        let items = items
+        PanelPageScaffold(title: tier.shortTitle, subtitle: subtitle(for: items)) {
+            if items.isEmpty {
+                emptyState.sweepitCard(padding: 0)
+            } else {
+                if tier != .manual {
+                    selectionCaption(for: items)
+                }
+                list(of: items)
+            }
+        }
+        .onChange(of: items, initial: true) { _, items in
+            conflicts = model.openAppConflicts(for: items)
+        }
+    }
+
+    private func subtitle(for items: [ScanItem]) -> String {
+        switch tier {
+        case .safe:
+            return "Deleted for good. The space is free right away."
+        case .review:
+            if model.trashReviewItems {
+                let adminNote = items.contains(where: \.requiresAdmin) ? " System files with a lock are deleted for good." : ""
+                return "Goes to the Trash. Empty it to free the space." + adminNote
+            }
+            let trashNote = items.contains(where: \.alwaysMovesToTrash) ? " Some items still go to the Trash." : ""
+            return "Deleted for good, because Move to Trash is off in Settings." + trashNote
+        case .manual:
+            return "Sweepit won't touch these. Clean them up in their own app or in macOS."
+        }
+    }
+
+    private func selectionCaption(for items: [ScanItem]) -> some View {
+        let selectable = items.filter(\.isSelectable)
+        let states = selectable.map(model.selectionState(for:))
+        let partial = states.count { $0 == .partial }
+        let text = "\(states.count { $0 == .all }) of \(selectable.count) selected"
+
+        return SectionCaption(text: partial > 0 ? "\(text), \(partial) partly" : text) {
+            Button(model.isAllSelected(in: tier) ? "Deselect All" : "Select All") {
+                model.toggleAll(in: tier)
+            }
+            .buttonStyle(.link)
+            .disabled(selectable.isEmpty)
+        }
+    }
+
+    private func list(of items: [ScanItem]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(items) { item in
+                if item.id != items.first?.id {
+                    RowDivider(leading: tier == .manual ? ScanItemRowView.manualDividerInset : ScanItemRowView.dividerInset)
+                }
+                ScanItemRowView(
+                    item: item,
+                    selectionState: model.selectionState(for: item),
+                    partialText: model.partialSelectionText(for: item),
+                    insightNote: model.insightNote(for: item),
+                    isOpenNow: tier != .manual && conflicts.coverAll(of: item),
+                    onToggle: { model.toggleSelection(for: item) },
+                    onOpen: { model.open(.item(item.id)) },
+                    onReveal: { model.revealInFinder(item) }
+                )
+            }
+        }
+        .sweepitCard(padding: 0)
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if model.isScanning {
+            PanelMessage(
+                title: "Scanning…",
+                message: model.totalProbes > 0
+                    ? "Checked \(model.completedProbes) of \(model.totalProbes) places."
+                    : "Checking caches, logs, the Trash and developer files."
+            )
+        } else {
+            PanelMessage(systemImage: "checkmark", title: "Nothing left here", message: "The last scan found nothing for this list.")
+        }
+    }
+}
+
+// MARK: - Shared with the item page
+
+extension AppModel {
+    /// Items whose app is open. Leaves out command-line tools: finding those is slow, so only the
+    /// Clean dialog checks them.
+    func openAppConflicts(for items: [ScanItem]) -> [RunningAppConflict] {
+        reclaimEngine.runningAppDetector.detectConflicts(
+            for: items,
+            runningBundleIDs: runningBundleIDsProvider(),
+            runningAppNames: runningAppNamesProvider()
+        )
+    }
+
+    /// "3 of 9 selected (1.2 GB)" while only some of an item's children are ticked.
+    func partialSelectionText(for item: ScanItem) -> String? {
+        guard selectionState(for: item) == .partial else { return nil }
+        return "\(childSelectionText(for: item)) (\(ByteFormatting.string(from: selectedBytes(for: item))))"
+    }
+
+    func childSelectionText(for item: ScanItem) -> String {
+        "\(item.children.count { selectedChildIDs.contains($0.id) }) of \(item.children.count) selected"
+    }
+}
+
+extension [RunningAppConflict] {
+    /// `true` when the clean would skip the whole item, not just some of its children.
+    func coverAll(of item: ScanItem) -> Bool {
+        let count = count { $0.itemID == item.id }
+        return count > 0 && count >= item.children.count
+    }
+}

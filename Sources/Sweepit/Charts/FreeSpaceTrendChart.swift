@@ -2,17 +2,24 @@ import Charts
 import SweepitCore
 import SwiftUI
 
-/// 30-day free-space line with a soft gradient fill and small clean-run markers,
+/// 30-day free-space line with a flat fill and small clean-run markers,
 /// styled like `CPULineAreaChart` (1.75 pt line, dashed gridlines, faint scale labels).
 struct FreeSpaceTrendChart: View {
     let trend: FreeSpaceTrend
     let tint: Color
 
-    /// Only the most recent markers get a text label so labels never pile up.
-    private static let labelledMarkerCount = 3
-
+    /// Labels the newest markers, skipping any that would run into the label after it.
     private var labelledMarkerIDs: Set<UUID> {
-        Set(trend.markers.suffix(Self.labelledMarkerCount).map(\.id))
+        let domain = xDomain
+        let minimumGap = domain.upperBound.timeIntervalSince(domain.lowerBound) * 0.34
+        var ids: Set<UUID> = []
+        var nextLabelDate: Date?
+        for marker in trend.markers.reversed() {
+            if let nextLabelDate, nextLabelDate.timeIntervalSince(marker.date) < minimumGap { continue }
+            ids.insert(marker.id)
+            nextLabelDate = marker.date
+        }
+        return ids
     }
 
     private var yDomain: ClosedRange<Double> {
@@ -32,6 +39,7 @@ struct FreeSpaceTrendChart: View {
 
     var body: some View {
         let domain = yDomain
+        let labelledIDs = labelledMarkerIDs
         Chart {
             ForEach(trend.points) { point in
                 AreaMark(
@@ -40,17 +48,7 @@ struct FreeSpaceTrendChart: View {
                     yEnd: .value("Free", gigabytes(point.freeBytes))
                 )
                 .interpolationMethod(.monotone)
-                .foregroundStyle(
-                    LinearGradient(
-                        stops: [
-                            .init(color: tint.opacity(0.28), location: 0),
-                            .init(color: tint.opacity(0.09), location: 0.65),
-                            .init(color: tint.opacity(0.01), location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .foregroundStyle(tint.opacity(0.16))
 
                 LineMark(
                     x: .value("Date", point.date),
@@ -68,12 +66,16 @@ struct FreeSpaceTrendChart: View {
                 )
                 .symbolSize(22)
                 .foregroundStyle(tint)
-                .annotation(position: .top, alignment: .center, spacing: 3) {
-                    if labelledMarkerIDs.contains(marker.id) {
+                .annotation(
+                    position: .top,
+                    spacing: 3,
+                    overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))
+                ) {
+                    if labelledIDs.contains(marker.id) {
                         Text(marker.label)
-                            .font(.system(size: 8.5, weight: .medium))
+                            .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SweepitColor.muted)
                             .fixedSize()
                     }
                 }
@@ -84,20 +86,20 @@ struct FreeSpaceTrendChart: View {
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                 AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .font(.subheadline)
+                    .foregroundStyle(SweepitColor.muted)
             }
         }
         .chartYAxis {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
-                    .foregroundStyle(Color.primary.opacity(0.085))
+                    .foregroundStyle(Color.primary.opacity(0.14))
                 AxisValueLabel {
                     if let gb = value.as(Double.self) {
                         Text("\(Int(gb.rounded())) GB")
-                            .font(.system(size: 8.5, weight: .medium))
+                            .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(SweepitColor.muted)
                     }
                 }
             }
