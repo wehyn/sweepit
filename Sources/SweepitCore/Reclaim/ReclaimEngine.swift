@@ -439,6 +439,7 @@ public struct ReclaimEngine: Sendable {
         if let reason = inUse.reason(for: unit) { return .stopped(reason: reason) }
         if Task.isCancelled { return .stopped(reason: Self.cancelledReason) }
         let target = try pathValidator.validate(path, expectedKind: expectedKind)
+        if let mountPoint = mountPoint(above: target) { throw ReclaimRefusal.otherVolume(mountPoint) }
 
         switch mode {
         case .trash:
@@ -468,6 +469,16 @@ public struct ReclaimEngine: Sendable {
             throw ReclaimRefusal.otherVolume(path)
         }
         return summary
+    }
+
+    /// A folder between the scope root and `target` where another volume is mounted, if any.
+    private func mountPoint(above target: ValidatedTarget) -> String? {
+        var folder = (target.path as NSString).deletingLastPathComponent
+        while folder.hasPrefix(target.scopeRoot + "/") {
+            if mountPointCheck(folder) { return folder }
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        return nil
     }
 
     /// `true` when `path` is on a different volume than the folder it sits in.

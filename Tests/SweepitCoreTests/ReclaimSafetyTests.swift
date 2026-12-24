@@ -394,6 +394,20 @@ struct ReclaimSafetyTests {
         #expect(summary.totalBytesFreed == 16_384)
     }
 
+    @Test("A volume mounted part-way down to the target is refused")
+    func refusesMountsAboveTheTarget() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let google = fixture.home("Library/Caches/Google")
+        let file = try fixture.write(google + "/Earth/a")
+
+        var engine = fixture.engine()
+        engine.mountPointCheck = { $0 == google }
+        let summary = await engine.reclaim(items: [fixture.item([google + "/Earth"])])
+        #expect(summary.outcomes.map(\.disposition) == [.failed])
+        #expect(fixture.exists(file))
+    }
+
     @Test("A project worked on since the scan keeps its build folders", arguments: ["app/main.js", "other/new.js"])
     func skipsProjectsActiveAgain(changedFile: String) async throws {
         let fixture = try Fixture()

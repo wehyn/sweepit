@@ -41,8 +41,11 @@ struct TierPageView: View {
     private func reviewSubtitle(for items: [ScanItem]) -> String {
         let outlook = items.removalOutlook(trashReviewItems: model.trashReviewItems)
         guard model.trashReviewItems else {
-            let trashNote = outlook == .mixed ? " Some items still go to the Trash." : ""
-            return "Deleted for good, because Move to Trash is off in Settings." + trashNote
+            return switch outlook {
+            case .allToTrash: "Goes to the Trash, even though Move to Trash is off in Settings."
+            case .mixed: "Deleted for good, because Move to Trash is off in Settings. Some items still go to the Trash."
+            case .allForGood: "Deleted for good, because Move to Trash is off in Settings."
+            }
         }
         // Everything here that is deleted for good is either locked or the Trash itself.
         let exception = switch (items.contains(where: \.isTrash), items.contains(where: \.requiresAdmin)) {
