@@ -173,7 +173,9 @@ public enum AppUsageGrouping {
         }
 
         let apps = usage.compactMap { root, used -> AppResourceUsage? in
-            guard let copies = appsByRoot[root]?.sorted(by: { $0.pid < $1.pid }) else { return nil }
+            guard let running = appsByRoot[root]?.sorted(by: { $0.pid < $1.pid }) else { return nil }
+            // Next to an app with a Dock icon, the ones without are its helpers.
+            let copies = running.contains(where: \.isRegular) ? running.filter(\.isRegular) : running
             return AppResourceUsage(
                 bundlePath: root,
                 name: copies.lazy.compactMap(\.name).first { !$0.isEmpty }
@@ -191,13 +193,13 @@ public enum AppUsageGrouping {
         return AppUsageSnapshot(apps: apps, otherMemoryBytes: otherMemory, otherCPUPercent: otherCPU)
     }
 
-    /// The app's own bundle: the innermost `.app` around its executable. The path of the process is used
-    /// because macOS may report the bundle under another spelling. Some apps run from a bundle that
-    /// isn't named `.app`, which is accepted when it has a bundle ID and isn't a system service.
+    /// The app's own bundle: the innermost `.app` around its executable. The path of the process comes first
+    /// because macOS may report the bundle under another spelling. Extensions and services inside an app
+    /// can run while the app is closed, so they don't count as the app being open.
     private static func bundleRoot(of app: RunningApp, executablePath: String?) -> String? {
-        if let executablePath, let bundle = ancestors(of: executablePath).last(where: { $0.hasSuffix(".app") }) { return bundle }
-        guard let path = app.bundlePath, app.bundleID != nil else { return nil }
-        return path.hasSuffix(".xpc") || path.hasSuffix(".appex") ? nil : path
+        let bundles = ancestors(of: executablePath ?? "") + [app.bundlePath ?? ""]
+        guard !bundles.contains(where: { $0.hasSuffix(".xpc") || $0.hasSuffix(".appex") }) else { return nil }
+        return bundles.dropLast().last { $0.hasSuffix(".app") } ?? app.bundlePath.flatMap { $0.hasSuffix(".app") ? $0 : nil }
     }
 
     /// Folders containing `path`, outermost first.

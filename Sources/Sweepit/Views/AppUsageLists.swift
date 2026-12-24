@@ -11,11 +11,14 @@ struct AppMemoryList: View {
     var body: some View {
         let apps = usage.byMemory.apps
         SectionCaption(text: "Apps by memory") {
-            if apps.count > shortListCount {
-                Button(isExpanded ? "Show fewer" : "Show all \(apps.count)") { isExpanded.toggle() }
-                    .panelButton(.row)
-                    .accessibilityLabel(isExpanded ? "Show fewer apps" : "Show all \(apps.count) apps")
-            }
+            // Keeps its place when hidden, so the rows below don't move when it appears.
+            let isNeeded = apps.count > shortListCount
+            Button(isExpanded ? "Show fewer" : "Show all \(apps.count)") { isExpanded.toggle() }
+                .panelButton(.row)
+                .accessibilityLabel(isExpanded ? "Show fewer apps" : "Show all \(apps.count) apps")
+                .opacity(isNeeded ? 1 : 0)
+                .disabled(!isNeeded)
+                .accessibilityHidden(!isNeeded)
         }
         RowGroup {
             if let latest = usage.latest {
@@ -118,7 +121,7 @@ private struct AppMemoryRow: View {
         case .quitting, .forceQuitting:
             ProgressView()
                 .controlSize(.small)
-                .accessibilityLabel("Quitting \(app.name)")
+                .accessibilityLabel(phase == .forceQuitting ? "Force quitting \(app.name)" : "Quitting \(app.name)")
         case .stillOpen:
             Button("Force quit…") { quitter.requestForceQuit(app) }
                 .panelButton(.row)

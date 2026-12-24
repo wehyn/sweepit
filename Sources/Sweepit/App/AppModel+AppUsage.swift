@@ -30,6 +30,10 @@ final class AppUsageState {
             quitter.cancelForceQuit()
             return
         }
+        // Rows from the last visit are out of date.
+        latest = nil
+        byMemory = SteadyAppList()
+        byCPU = SteadyAppList()
         let monitor = monitor
         task = Task { [weak self] in
             for await snapshot in monitor.snapshots() {
@@ -41,6 +45,7 @@ final class AppUsageState {
 
     private func show(_ snapshot: AppUsageSnapshot) {
         latest = snapshot
+        quitter.cancelForceQuitIfClosed(in: snapshot.apps)
         byMemory.update(snapshot.apps, margin: 0.1, isHeld: isPointerOverList || quitter.pendingForceQuit != nil) {
             Double($0.memoryBytes)
         }

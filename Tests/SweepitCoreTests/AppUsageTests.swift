@@ -80,6 +80,25 @@ struct AppUsageGroupingTests {
         #expect(result.otherMemoryBytes == 7)
     }
 
+    @Test("Extensions, services and other bundles aren't the app being open")
+    func ignoresExtensions() throws {
+        let foo = "/Applications/Foo.app"
+        let sync = foo + "/Contents/PlugIns/Sync.appex"
+        let service = "/Library/Services/Thing.service"
+        let processes = [process(1, sync + "/Contents/MacOS/Sync", 10), process(2, foo + "/Contents/MacOS/Agent", 5),
+                         process(3, foo + "/Contents/MacOS/Foo", 100), process(4, service + "/Contents/MacOS/Thing", 1)]
+        let background = [running(1, "Sync", sync, regular: false), running(4, "Thing", service, regular: false)]
+        let closed = snapshot(processes, background)
+        #expect(closed.apps.isEmpty)
+        #expect(closed.otherMemoryBytes == 116)
+
+        let agent = running(2, "Agent", foo, regular: false)
+        let app = try #require(snapshot(processes, background + [agent, running(3, "Foo", foo)]).apps.first)
+        #expect(app.name == "Foo")
+        #expect(app.instances.map(\.pid) == [3])
+        #expect(app.memoryBytes == 115)
+    }
+
     @Test("Stops reading processes once nothing reads the stream")
     func stopsReading() async throws {
         let reads = Mutex(0)
@@ -275,6 +294,20 @@ struct AppQuitterTests {
         await quitter.confirmForceQuit()?.value
         #expect(fake.forceQuits == [instance.pid])
         #expect(quitter.phase(for: foo) == nil)
+    }
+
+    @Test("Withdraws the force quit question once the app has closed by itself")
+    func withdrawsQuestion() async {
+        fake.open = [instance.pid: instance]
+        fake.closesOnQuit = false
+        let quitter = makeQuitter()
+        let foo = app([instance])
+        await quitter.quit(foo)?.value
+        quitter.requestForceQuit(foo)
+        quitter.cancelForceQuitIfClosed(in: [foo])
+        #expect(quitter.pendingForceQuit == foo)
+        quitter.cancelForceQuitIfClosed(in: [])
+        #expect(quitter.pendingForceQuit == nil)
     }
 
     @Test("Force quit leaves alone a copy that opened after the app was asked to quit")

@@ -18,7 +18,8 @@ public struct RunningAppHandle {
     public static func live(pid: Int32) -> RunningAppHandle? {
         guard let app = NSRunningApplication(processIdentifier: pid),
               let startTime = AppUsageMonitor.startTime(pid: pid),
-              !app.isTerminated
+              !app.isTerminated,
+              !AppProtection.isProtected(pid: pid, bundleID: app.bundleIdentifier, bundlePath: app.bundleURL?.path ?? "")
         else { return nil }
         return RunningAppHandle(
             instance: AppInstance(pid: pid, startTime: startTime, bundleID: app.bundleIdentifier),
@@ -91,6 +92,13 @@ public final class AppQuitter {
 
     public func cancelForceQuit() {
         pendingForceQuit = nil
+    }
+
+    /// Withdraws the question when the app has closed by itself in the meantime.
+    public func cancelForceQuitIfClosed(in apps: [AppResourceUsage]) {
+        guard let pending = pendingForceQuit else { return }
+        let open = apps.first { $0.id == pending.id }?.instances ?? []
+        if Set(open).isDisjoint(with: pending.instances) { pendingForceQuit = nil }
     }
 
     @discardableResult
