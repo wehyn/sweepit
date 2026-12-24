@@ -292,8 +292,9 @@ struct ReclaimEngineTests {
         let env = fixture.environment(now: now)
         let scanEngine = ScanEngine(probes: BuiltInProbes.all(), walker: DirectoryWalker(), environment: env)
         let snapshot = await scanEngine.scan()
-        let safeItems = snapshot.items(for: .safe)
-        #expect(safeItems.count == 4)
+        // The Trash is Review, but it is emptied for good like the Safe items, even with `trashReviewItems` on.
+        let permanentItems = snapshot.items(for: .safe) + snapshot.items.filter(\.isTrash)
+        #expect(permanentItems.count == 4)
 
         let trashedPaths = LockedBox<[String]>([])
         let logStore = OperationLogStore(fileURL: fixture.logFile)
@@ -305,13 +306,13 @@ struct ReclaimEngineTests {
         )
 
         let summary = await reclaimEngine.reclaim(
-            items: safeItems,
+            items: permanentItems,
             options: ReclaimOptions(trashReviewItems: true, skipRunningApps: true)
         )
 
         #expect(summary.totalBytesFreed > 0)
         #expect(summary.failedCount == 0)
-        #expect(summary.trashedCount == 0) // Safe items are deleted directly, never trashed
+        #expect(summary.trashedCount == 0) // Deleted directly, never trashed
         #expect(trashedPaths.withLock { $0.isEmpty })
 
         // Contents removed
@@ -428,7 +429,8 @@ struct ReclaimEngineTests {
         )
 
         #expect(summary.skippedCount == 2)
-        #expect(summary.deletedCount == 2)
+        #expect(summary.deletedCount == 1) // Homebrew
+        #expect(summary.trashedCount == 1) // ms-playwright is a large download, so Review
         #expect(summary.failedCount == 0)
 
         // Running apps' caches remain untouched

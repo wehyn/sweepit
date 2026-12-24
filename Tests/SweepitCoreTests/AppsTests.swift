@@ -573,6 +573,30 @@ struct AppActionTests {
         #expect(updated.dataBytes == foo.dataBytes)
     }
 
+    @Test("A partly deleted folder stays in the inventory with the size that is left")
+    func partlyDeletedFolderStaysListed() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.foo.bar")
+        try fx.writeHome("Library/Caches/com.foo.bar/a", bytes: 200_000)
+        let foo = try app(try await fx.inventory(), "com.foo.bar")
+        let cache = try #require(foo.folders.first { $0.location == .caches })
+
+        func outcome(_ disposition: ReclaimDisposition, bytes: Int64 = 0) -> ReclaimTargetOutcome {
+            ReclaimTargetOutcome(
+                itemID: "x", itemTitle: "Foo", path: cache.path, risk: .safe, disposition: disposition, bytesFreed: bytes
+            )
+        }
+        func cacheBytes(after outcomes: [ReclaimTargetOutcome]) throws -> Int64? {
+            let summary = ReclaimRunSummary(startedAt: Date(), finishedAt: Date(), outcomes: outcomes)
+            let updated = AppInventorySnapshot(apps: [foo], isComplete: true).applying(summary)
+            return try app(updated.apps, "com.foo.bar").folders.first { $0.path == cache.path }?.bytes
+        }
+        #expect(try cacheBytes(after: [outcome(.deleted, bytes: 4_096), outcome(.failed)]) == cache.bytes - 4_096)
+        #expect(try cacheBytes(after: [outcome(.deleted, bytes: cache.bytes)]) == nil)
+    }
+
     @Test("Uninstall moves the bundle and ticked leftovers to the Trash and keeps unticked ones")
     func uninstallToTrash() async throws {
         let fx = try AppsFixture()
