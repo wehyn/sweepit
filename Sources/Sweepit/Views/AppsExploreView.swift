@@ -165,6 +165,11 @@ struct AppsExploreView: View {
     private func resultTitle(_ result: AppActionResult) -> String {
         guard result.summary.cleanedCount > 0 else { return "Nothing was removed" }
         let size = ByteFormatting.string(from: result.summary.totalBytesFreed)
+        if result.summary.failedCount > 0 {
+            return result.action == .uninstall
+                ? "\(result.appName) was only partly removed, \(size)"
+                : "\(result.appName) cache was only partly cleared, \(size)"
+        }
         return result.action == .uninstall
             ? "Moved \(result.appName) to the Trash, \(size)"
             : "Cleared \(result.appName) cache, \(size)"
@@ -172,11 +177,7 @@ struct AppsExploreView: View {
 
     private func resultMessage(_ summary: ReclaimRunSummary) -> String {
         if let reason = summary.outcomes.first(where: { $0.disposition == .failed })?.reason { return reason }
-        var parts: [String] = []
-        if summary.trashedCount > 0 { parts.append("\(summary.trashedCount) moved to the Trash") }
-        if summary.deletedCount > 0 { parts.append("\(summary.deletedCount) cleared") }
-        if summary.skippedCount > 0 { parts.append("\(summary.skippedCount) skipped") }
-        if summary.failedCount > 0 { parts.append("\(summary.failedCount) failed") }
-        return parts.isEmpty ? "No changes made" : parts.joined(separator: " · ")
+        let counts = summary.targetCounts.text(deleted: "cleared")
+        return counts.isEmpty ? "No changes made" : counts
     }
 }

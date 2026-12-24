@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Wording and an optional per-path picker for non-Clean uses of the sheet (Explore → Apps).
 struct ConfirmationContext {
-    /// Every candidate path, ticked or not; `items` holds only the ticked ones.
+    /// Every candidate path, ticked or not; the plan's items hold only the ticked ones.
     struct PathPicker {
         let candidates: [ScanChildItem]
         let lockedPaths: Set<String>
@@ -22,9 +22,7 @@ struct ConfirmationContext {
 /// Last step before anything is removed: exact targets, risk badges and running-app warnings.
 /// App actions also show their progress here; a normal clean reports it in the Clean bar.
 struct CleanConfirmationSheet: View {
-    let items: [ScanItem]
-    let trashReviewItems: Bool
-    let runningAppConflicts: [RunningAppConflict]
+    let plan: CleanPlan
     let isCleaning: Bool
     let progress: ReclaimProgress?
     var context: ConfirmationContext?
@@ -33,29 +31,8 @@ struct CleanConfirmationSheet: View {
 
     @State private var copied = false
 
-    private var totalBytes: Int64 {
-        items.reduce(0) { $0 + $1.bytes }
-    }
-
-    /// Same rule as `ReclaimEngine`: only Review items can go to the Trash.
-    private func movesToTrash(_ item: ScanItem) -> Bool {
-        item.risk == .review && (trashReviewItems || item.alwaysMovesToTrash)
-    }
-
-    private var trashedBytes: Int64 {
-        items.filter(movesToTrash).reduce(0) { $0 + $1.bytes }
-    }
-
-    private var deletedBytes: Int64 {
-        totalBytes - trashedBytes
-    }
-
-    private var hasAdminItems: Bool {
-        items.contains(where: \.requiresAdmin)
-    }
-
     private var conflictByItemID: [String: [RunningAppConflict]] {
-        Dictionary(grouping: runningAppConflicts, by: \.itemID)
+        Dictionary(grouping: plan.conflicts, by: \.itemID)
     }
 
     var body: some View {
@@ -72,7 +49,7 @@ struct CleanConfirmationSheet: View {
             }
             .padding(.horizontal, SweepitTokens.headingInset)
 
-            if !runningAppConflicts.isEmpty {
+            if !plan.conflicts.isEmpty {
                 runningAppBanner
             }
 
@@ -102,7 +79,7 @@ struct CleanConfirmationSheet: View {
                         pathPickerRow(child, picker: picker)
                     }
                 } else {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
                         itemRow(item)
                     }
@@ -129,13 +106,13 @@ struct CleanConfirmationSheet: View {
                     .frame(maxWidth: .infinity)
             }
             .panelButton(.primary)
-            .disabled(isCleaning || totalTargetCount == 0)
+            .disabled(isCleaning || plan.targetCount == 0)
             .keyboardShortcut(.defaultAction)
         }
     }
 
     private var runningAppBanner: some View {
-        let names = Array(Set(runningAppConflicts.map(\.displayName))).sorted()
+        let names = Array(Set(plan.conflicts.map(\.displayName))).sorted()
         let appList = names.prefix(3).joined(separator: ", ")
         let suffix = names.count > 3 ? " and \(names.count - 3) more" : ""
 
@@ -194,12 +171,8 @@ struct CleanConfirmationSheet: View {
             .help(path)
     }
 
-    private var totalTargetCount: Int {
-        items.reduce(0) { $0 + $1.targetPaths.count }
-    }
-
     private var selectedPaths: Set<String> {
-        Set(items.flatMap(\.targetPaths))
+        Set(plan.items.flatMap(\.targetPaths))
     }
 
     private func pathPickerRow(_ child: ScanChildItem, picker: ConfirmationContext.PathPicker) -> some View {
@@ -243,7 +216,7 @@ struct CleanConfirmationSheet: View {
 
     private var footnote: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(context?.footnote ?? "Every path is checked before removal, and protected folders and symlinks are refused. All runs are logged.\(hasAdminItems ? " Admin items ask for your password once." : "")")
+            Text(context?.footnote ?? "Every path is checked before removal, and protected folders and symlinks are refused. All runs are logged.\(plan.requiresAdmin ? " Admin items ask for your password once." : "")")
                 .font(.subheadline)
                 .foregroundStyle(SweepitColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -256,18 +229,19 @@ struct CleanConfirmationSheet: View {
     }
 
     private var titleText: String {
-        let size = ByteFormatting.string(from: totalBytes)
+        let size = ByteFormatting.string(from: plan.totalBytes)
         guard let context else { return "Clean \(size)?" }
         return "\(context.title), \(size)"
     }
 
     private var subtitleText: String {
         var sentences: [String] = []
-        if deletedBytes > 0 {
-            sentences.append("\(ByteFormatting.string(from: deletedBytes)) is deleted for good.")
+        if plan.bytesDeletedForGood > 0 {
+            let trashNote = plan.emptiesTrash ? ", including everything in the Trash" : ""
+            sentences.append("\(ByteFormatting.string(from: plan.bytesDeletedForGood)) is deleted for good\(trashNote).")
         }
-        if trashedBytes > 0 {
-            sentences.append("\(ByteFormatting.string(from: trashedBytes)) goes to the Trash and takes up space until you empty it.")
+        if plan.bytesToTrash > 0 {
+            sentences.append("\(ByteFormatting.string(from: plan.bytesToTrash)) goes to the Trash and takes up space until you empty it.")
         }
         return sentences.joined(separator: " ")
     }
@@ -277,27 +251,22 @@ struct CleanConfirmationSheet: View {
         case .safe:
             return ("Safe", SweepitColor.safe)
         case .review:
-            return (trashReviewItems || item.alwaysMovesToTrash ? "To Trash" : "Review", SweepitColor.review)
+            return (item.movesToTrash(trashReviewItems: plan.trashReviewItems) ? "To Trash" : "Review", SweepitColor.review)
         case .manual:
             return ("macOS", SweepitColor.manual)
         }
     }
 
     private func actionDescription(for item: ScanItem) -> String {
+        if item.isTrash {
+            return "Everything in the Trash is deleted for good"
+        }
         if item.risk == .review {
-            if item.alwaysMovesToTrash {
-                let count = item.children.count
-                let folders = count == 1 ? "1 build folder" : "\(count) build folders"
-                return "Moves \(folders) to the Trash"
+            guard item.movesToTrash(trashReviewItems: plan.trashReviewItems) else {
+                return item.requiresAdmin ? "Deleted for good. macOS asks for your password" : "Deleted for good"
             }
-            if item.requiresAdmin {
-                return trashReviewItems
-                    ? "User devices go to the Trash. System images need admin approval"
-                    : "Clears the contents. System images need admin approval"
-            }
-            return trashReviewItems
-                ? "Moves to the Trash"
-                : "Deleted for good"
+            guard item.alwaysMovesToTrash else { return "Moves to the Trash" }
+            return item.children.count == 1 ? "Moves 1 folder to the Trash" : "Moves \(item.children.count) folders to the Trash"
         }
         if !item.children.isEmpty {
             let count = item.children.count
@@ -318,7 +287,7 @@ struct CleanConfirmationSheet: View {
     }
 
     private func copyPlanToPasteboard() {
-        let lines = items.flatMap { item in
+        let lines = plan.items.flatMap { item in
             [
                 "# \(item.title) (\(ByteFormatting.string(from: item.bytes)) · \(riskBadge(for: item).label) · \(actionDescription(for: item)))"
             ] + item.targetPaths.map { "  \($0)" }

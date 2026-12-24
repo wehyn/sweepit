@@ -3,12 +3,6 @@ import Foundation
 import Observation
 import SweepitCore
 
-enum SelectionState: Equatable {
-    case none
-    case partial
-    case all
-}
-
 @MainActor
 @Observable
 final class AppModel {
@@ -22,7 +16,8 @@ final class AppModel {
     }
     /// Direction of the last page change, for its animation.
     private(set) var isGoingBack = false
-    var isShowingCleanConfirmation = false
+    /// The clean waiting in the confirmation dialog, which is open while this is set.
+    var cleanPlan: CleanPlan?
 
     var isScanning = false
     var completedProbes = 0
@@ -34,8 +29,9 @@ final class AppModel {
     var cleanProgress: ReclaimProgress?
     var lastCleanSummary: ReclaimRunSummary?
     var isStoppingClean = false
-    var runningAppConflicts: [RunningAppConflict] = []
-    var operationHistory: [ReclaimRunSummary] = []
+    var operationHistory: [ReclaimRunSummary] = [] {
+        didSet { rebuildFreeSpaceTrend() }
+    }
 
     var volume: VolumeSummary
     var fdaStatus: FullDiskAccessStatus
@@ -45,15 +41,11 @@ final class AppModel {
     var scanSnapshot: ScanSnapshot {
         didSet { diskReclaimIndex = DiskReclaimIndex(snapshot: scanSnapshot) }
     }
+    private var selection = CleanSelection()
     /// Selected top-level items (used for leaf items without children).
-    var selectedItemIDs: Set<String> = [] {
-        didSet { if oldValue != selectedItemIDs { selectionDidChange() } }
-    }
+    var selectedItemIDs: Set<String> { selection.itemIDs }
     /// Selected child IDs (used for expandable items that have `children`).
-    var selectedChildIDs: Set<String> = [] {
-        didSet { if oldValue != selectedChildIDs { selectionDidChange() } }
-    }
-    private var hasInitializedSelection = false
+    var selectedChildIDs: Set<String> { selection.childIDs }
 
     var menuBarMetric: MenuBarMetric {
         didSet {
@@ -72,7 +64,12 @@ final class AppModel {
 
     // Live system health telemetry (Milestone 4).
     static let maxMetricsHistoryCount = 60
+    /// Read only while the Mac status page is open.
     var liveSnapshot: SystemMetricsSnapshot?
+    /// `true` after the Mac status page was closed for a while, until the next reading arrives.
+    private(set) var isLiveSnapshotStale = false
+    /// Total CPU load for the menu bar, also read while the panel is closed.
+    private(set) var liveCPUPercent: Double?
     var cpuHistory: [Double] = []
     var networkDownHistory: [Double] = []
     var networkUpHistory: [Double] = []
@@ -102,12 +99,8 @@ final class AppModel {
 
     // Apps (Milestone 6). State and actions live in AppModel+Apps.swift.
     let apps: AppsTabState
-    // History, trend, growth notes, planner and low-space alert (Milestone 7). See AppModel+History.swift.
+    // History, trend, growth notes and low-space alert (Milestone 7). See AppModel+History.swift.
     let insights: InsightsState
-
-    var liveCPUPercent: Double? {
-        liveSnapshot?.cpu.totalPercent
-    }
 
     private enum MetricsPollingMode: Equatable {
         case paused
@@ -126,6 +119,12 @@ final class AppModel {
     let runningAppNamesProvider: @Sendable () -> Set<String>
     private var scanTask: Task<Void, Never>?
     private var cleanTask: Task<Void, Never>?
+    /// Checks for open apps before the confirmation dialog appears.
+    private var cleanPlanTask: Task<Void, Never>?
+    /// Reads and clears of the operation log, one after the other, so an older read never wins.
+    private(set) var operationHistoryTask: Task<Void, Never>?
+    /// Progress reports arrive later than they are sent; those of a finished run are dropped.
+    private var progressRunID: UUID?
     private var metricsTask: Task<Void, Never>?
     private var previewSampleTask: Task<Void, Never>?
     private var activePollingMode: MetricsPollingMode = .paused
@@ -181,10 +180,10 @@ final class AppModel {
         self.fdaStatus = fdaChecker.check()
         self.launchAtLoginState = loginController.currentState()
         self.scanSnapshot = ScanSnapshot(items: [], completedProbes: 0, totalProbes: 0, isComplete: false)
-        self.operationHistory = (try? operationLogStore.loadRecent(limit: 100)) ?? []
 
         // Start lightweight background polling immediately if menu bar is configured to CPU load.
         updateMetricsPolling()
+        reloadOperationHistory()
         loadHistory()
     }
 
@@ -211,32 +210,7 @@ final class AppModel {
 
     /// Exact selected `ScanItem` slices (trimmed to only the checked children when partially selected).
     var selectedItems: [ScanItem] {
-        scanSnapshot.items.compactMap { item -> ScanItem? in
-            guard item.isSelectable else { return nil }
-            if item.children.isEmpty {
-                return selectedItemIDs.contains(item.id) ? item : nil
-            }
-            let pickedChildren = item.children.filter { selectedChildIDs.contains($0.id) }
-            guard !pickedChildren.isEmpty else { return nil }
-            let pickedBytes = pickedChildren.reduce(0) { $0 + $1.bytes }
-            return ScanItem(
-                id: item.id,
-                title: item.title,
-                subtitle: item.subtitle,
-                risk: item.risk,
-                category: item.category,
-                bytes: pickedBytes,
-                itemCount: pickedChildren.count,
-                targetPaths: pickedChildren.map(\.path),
-                children: pickedChildren,
-                iconHint: item.iconHint,
-                requiresAdmin: item.requiresAdmin,
-                lastModified: item.lastModified,
-                permissionErrorCount: item.permissionErrorCount,
-                alwaysMovesToTrash: item.alwaysMovesToTrash,
-                bundleIdentifierHint: item.bundleIdentifierHint
-            )
-        }
+        selection.items(in: scanSnapshot)
         .sorted { $0.bytes > $1.bytes }
     }
 
@@ -250,13 +224,8 @@ final class AppModel {
         }
     }
 
-    var isOnlySafeSelected: Bool {
-        let safeItems = scanSnapshot.items(for: .safe).filter(\.isSelectable)
-        let reviewItems = scanSnapshot.items(for: .review).filter(\.isSelectable)
-        guard !safeItems.isEmpty else { return false }
-        let allSafePicked = safeItems.allSatisfy { selectionState(for: $0) == .all }
-        let noReviewPicked = reviewItems.allSatisfy { selectionState(for: $0) == .none }
-        return allSafePicked && noReviewPicked
+    var offeredPreset: SelectionPreset? {
+        selection.offeredPreset(in: scanSnapshot)
     }
 
     var shouldShowFDABanner: Bool {
@@ -316,6 +285,8 @@ final class AppModel {
     func setPanelVisible(_ visible: Bool) {
         guard isPanelVisible != visible else { return }
         isPanelVisible = visible
+        // Otherwise the dialog would still be there next time, asking about an old plan.
+        if !visible { discardCleanPlan() }
         updateMetricsPolling()
     }
 
@@ -331,13 +302,15 @@ final class AppModel {
 
     /// Settings previews the CPU menu bar readout, which needs one sample when nothing is polling.
     func fetchOneShotLivePreviewIfNeeded() {
-        guard liveSnapshot == nil, activePollingMode == .paused else { return }
+        guard activePollingMode == .paused else { return }
         previewSampleTask?.cancel()
-        let monitor = metricsMonitor
+        let percents = metricsMonitor.cpuPercents()
         previewSampleTask = Task { [weak self] in
-            let snapshot = await monitor.sampleOnce(warmup: .milliseconds(200))
-            guard !Task.isCancelled, let self else { return }
-            self.ingestLiveSnapshot(snapshot)
+            for await percent in percents {
+                guard !Task.isCancelled else { return }
+                self?.liveCPUPercent = percent
+                return
+            }
         }
     }
 
@@ -358,13 +331,24 @@ final class AppModel {
         activePollingMode = desired
 
         guard desired != .paused else { return }
+        previewSampleTask?.cancel()
 
-        let interval: Duration = desired == .active ? .milliseconds(1500) : .milliseconds(3000)
+        if desired == .background {
+            let percents = metricsMonitor.cpuPercents()
+            metricsTask = Task { [weak self] in
+                for await percent in percents {
+                    guard !Task.isCancelled, let self else { return }
+                    self.liveCPUPercent = percent
+                }
+            }
+            return
+        }
+
+        isLiveSnapshotStale = liveSnapshot.map { !$0.isRecent(now: Date()) } ?? false
         let warmup: Duration = liveSnapshot == nil ? .milliseconds(250) : .milliseconds(150)
-        let monitor = metricsMonitor
-
+        let snapshots = metricsMonitor.snapshots(interval: .milliseconds(1500), initialWarmup: warmup)
         metricsTask = Task { [weak self] in
-            for await snapshot in monitor.snapshots(interval: interval, initialWarmup: warmup) {
+            for await snapshot in snapshots {
                 guard !Task.isCancelled, let self else { return }
                 self.ingestLiveSnapshot(snapshot)
             }
@@ -372,7 +356,17 @@ final class AppModel {
     }
 
     private func ingestLiveSnapshot(_ snapshot: SystemMetricsSnapshot) {
+        if isLiveSnapshotStale {
+            // All charts start again together, so none joins readings from before and after a gap.
+            isLiveSnapshotStale = false
+            cpuHistory = []
+            networkDownHistory = []
+            networkUpHistory = []
+            diskReadHistory = []
+            diskWriteHistory = []
+        }
         liveSnapshot = snapshot
+        liveCPUPercent = snapshot.cpu.totalPercent
         let cap = Self.maxMetricsHistoryCount
         cpuHistory = MetricsMath.appendRolling(snapshot.cpu.totalPercent, to: cpuHistory, maxCount: cap)
         networkDownHistory = MetricsMath.appendRolling(snapshot.network.downloadBytesPerSec, to: networkDownHistory, maxCount: cap)
@@ -387,13 +381,16 @@ final class AppModel {
         }
     }
 
+    /// Updates the disk and permission status and starts a new scan. While a clean runs only the status
+    /// is updated: every clean ends with a scan of its own.
     func refreshStatus() {
-        scanTask?.cancel()
         volume = VolumeSummary.current() ?? volume
         checkLowSpaceAlert()
         fdaStatus = fdaChecker.check()
         launchAtLoginState = loginController.currentState()
 
+        guard !isCleaning else { return }
+        cancelScan()
         isScanning = true
         completedProbes = 0
 
@@ -405,22 +402,7 @@ final class AppModel {
                 self.completedProbes = snapshot.completedProbes
                 self.totalProbes = snapshot.totalProbes
                 self.scanDurationSeconds = snapshot.durationSeconds
-
-                if !self.hasInitializedSelection {
-                    for item in snapshot.items where item.risk == .safe && item.isSelectable {
-                        self.selectAll(of: item)
-                    }
-                    if snapshot.isComplete {
-                        self.hasInitializedSelection = true
-                    }
-                } else if snapshot.isComplete {
-                    // Partial snapshots miss items that are still being scanned, so pruning
-                    // against them would untick everything on each rescan.
-                    let validLeafIDs = Set(snapshot.items.filter { $0.isSelectable && $0.children.isEmpty }.map(\.id))
-                    let validChildIDs = Set(snapshot.items.filter(\.isSelectable).flatMap { $0.children.map(\.id) })
-                    self.selectedItemIDs.formIntersection(validLeafIDs)
-                    self.selectedChildIDs.formIntersection(validChildIDs)
-                }
+                self.selection.update(with: snapshot)
 
                 if snapshot.isComplete {
                     self.lastScannedAt = snapshot.scannedAt
@@ -434,64 +416,104 @@ final class AppModel {
         }
     }
 
-    // MARK: - Reclaim Execution & Operation Log
-
-    func openCleanConfirmation() {
-        let items = selectedItems
-        guard !items.isEmpty else { return }
-        let runningIDs = runningBundleIDsProvider()
-        let runningNames = runningAppNamesProvider()
-        runningAppConflicts = reclaimEngine.runningAppDetector.detectConflicts(
-            for: items,
-            runningBundleIDs: runningIDs,
-            runningAppNames: runningNames,
-            commandLines: PathsInUse.liveCommandLines()
-        )
-        isShowingCleanConfirmation = true
+    /// A cancelled scan publishes and records nothing more.
+    private func cancelScan() {
+        scanTask?.cancel()
+        scanTask = nil
+        isScanning = false
     }
 
-    func executeClean() {
-        let itemsToClean = selectedItems
-        guard !isCleaning, !itemsToClean.isEmpty else { return }
+    // MARK: - Reclaim Execution & Operation Log
 
-        isCleaning = true
-        isShowingCleanConfirmation = false
+    /// Freezes the current selection and opens the dialog once the apps that own it have been checked.
+    func openCleanConfirmation() {
+        guard !isCleaning, !isShowingDialog, cleanPlanTask == nil else { return }
+        let items = selectedItems
+        guard !items.isEmpty else { return }
+        let trashReviewItems = trashReviewItems
+        let detector = reclaimEngine.runningAppDetector
+        let bundleIDs = runningBundleIDsProvider
+        let appNames = runningAppNamesProvider
+
+        cleanPlanTask = Task { [weak self] in
+            // Reading the command lines starts `ps`.
+            let conflicts = await Task.detached(priority: .userInitiated) {
+                detector.detectConflicts(
+                    for: items,
+                    runningBundleIDs: bundleIDs(),
+                    runningAppNames: appNames(),
+                    commandLines: PathsInUse.liveCommandLines()
+                )
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.cleanPlanTask = nil
+            guard !self.isCleaning, !self.isShowingDialog else { return }
+            self.cleanPlan = CleanPlan(items: items, trashReviewItems: trashReviewItems, conflicts: conflicts)
+        }
+    }
+
+    /// Closes the dialog, or stops it from opening.
+    func discardCleanPlan() {
+        cleanPlanTask?.cancel()
+        cleanPlanTask = nil
+        cleanPlan = nil
+    }
+
+    /// Cleans exactly what the dialog showed. Does nothing when `plan` is no longer the open one.
+    func executeClean(_ plan: CleanPlan) {
+        guard !isCleaning, plan == cleanPlan, !plan.items.isEmpty else { return }
+
+        let onProgress = beginCleaning(firstTitle: plan.items.first?.title ?? "", targetCount: plan.targetCount)
+        discardCleanPlan()
+        selection.didConfirm(plan)
         isStoppingClean = false
         lastCleanSummary = nil
         pageStack = []
-        cleanProgress = ReclaimProgress(
-            completedTargets: 0,
-            totalTargets: max(1, selectedLeafCount),
-            currentItemTitle: itemsToClean.first?.title ?? "",
-            bytesFreedSoFar: 0
-        )
 
-        let engine = reclaimEngine(for: itemsToClean)
-        let options = ReclaimOptions(
-            trashReviewItems: trashReviewItems,
-            skipRunningApps: true
-        )
-
+        let baseEngine = reclaimEngine
+        let projectFolders = insights.projectFolders
         cleanTask = Task { [weak self] in
-            let summary = await engine.reclaim(
-                items: itemsToClean,
-                options: options,
-                onProgress: { [weak self] progress in
-                    Task { @MainActor [weak self] in
-                        self?.cleanProgress = progress
-                    }
-                }
-            )
+            let engine = await Task.detached(priority: .userInitiated) {
+                baseEngine.allowingTargets(of: plan.items, projectFolders: projectFolders)
+            }.value
+            let summary = await engine.reclaim(items: plan.items, options: plan.options, onProgress: onProgress)
 
             guard let self else { return }
-            self.isCleaning = false
-            self.cleanProgress = nil
             self.lastCleanSummary = summary
             self.cleanTask = nil
             self.isStoppingClean = false
-            self.reloadOperationHistory()
-            self.refreshStatus()
+            self.finishCleaning()
         }
+    }
+
+    /// Shared start of a clean and an app action. A scan that is still running would report files as they
+    /// were before, so it is cancelled. Returns the engine's progress callback.
+    func beginCleaning(firstTitle: String, targetCount: Int) -> @Sendable (ReclaimProgress) -> Void {
+        cancelScan()
+        isCleaning = true
+        cleanProgress = ReclaimProgress(
+            completedTargets: 0,
+            totalTargets: max(1, targetCount),
+            currentItemTitle: firstTitle,
+            bytesFreedSoFar: 0
+        )
+        let runID = UUID()
+        progressRunID = runID
+        return { [weak self] progress in
+            Task { @MainActor [weak self] in
+                guard let self, self.progressRunID == runID else { return }
+                self.cleanProgress = progress
+            }
+        }
+    }
+
+    /// Shared end of a clean and an app action: reads the log again and rescans.
+    func finishCleaning() {
+        isCleaning = false
+        progressRunID = nil
+        cleanProgress = nil
+        reloadOperationHistory()
+        refreshStatus()
     }
 
     /// Stops after the file being removed now. Everything already removed stays removed; the rest is
@@ -507,17 +529,30 @@ final class AppModel {
     }
 
     func reloadOperationHistory() {
-        operationHistory = (try? operationLogStore.loadRecent(limit: 100)) ?? []
+        loadOperationHistory(clearingFirst: false)
     }
 
     func openOperationLog() {
-        reloadOperationHistory()
         open(.activity)
     }
 
     func clearOperationLog() {
-        try? operationLogStore.clear()
-        reloadOperationHistory()
+        operationHistory = []
+        loadOperationHistory(clearingFirst: true)
+    }
+
+    /// The log can hold thousands of paths, so it is read off the main actor.
+    private func loadOperationHistory(clearingFirst: Bool) {
+        let store = operationLogStore
+        let previous = operationHistoryTask
+        operationHistoryTask = Task { [weak self] in
+            await previous?.value
+            let runs = await Task.detached(priority: .userInitiated) {
+                if clearingFirst { try? store.clear() }
+                return (try? store.loadRecent(limit: 100)) ?? []
+            }.value
+            self?.operationHistory = runs
+        }
     }
 
     var operationLogFileExists: Bool {
@@ -536,14 +571,7 @@ final class AppModel {
     // MARK: - Selection
 
     func selectionState(for item: ScanItem) -> SelectionState {
-        guard item.isSelectable else { return .none }
-        if item.children.isEmpty {
-            return selectedItemIDs.contains(item.id) ? .all : .none
-        }
-        let count = item.children.count { selectedChildIDs.contains($0.id) }
-        if count == 0 { return .none }
-        if count == item.children.count { return .all }
-        return .partial
+        selection.state(of: item)
     }
 
     func selectedBytes(for item: ScanItem) -> Int64 {
@@ -556,54 +584,27 @@ final class AppModel {
     }
 
     func toggleSelection(for item: ScanItem) {
-        guard item.isSelectable else { return }
-        hasInitializedSelection = true
-        if selectionState(for: item) == .all {
-            deselectAll(of: item)
-        } else {
-            selectAll(of: item)
-        }
+        selection.toggle(item)
     }
 
     func toggleChildSelection(_ child: ScanChildItem) {
-        hasInitializedSelection = true
-        if selectedChildIDs.contains(child.id) {
-            selectedChildIDs.remove(child.id)
-        } else {
-            selectedChildIDs.insert(child.id)
-        }
+        selection.toggle(child)
     }
 
     func isAllSelected(in risk: RiskTier) -> Bool {
-        let items = scanSnapshot.items(for: risk).filter(\.isSelectable)
-        guard !items.isEmpty else { return false }
-        return items.allSatisfy { selectionState(for: $0) == .all }
+        selection.isAllSelected(in: risk, of: scanSnapshot)
+    }
+
+    func canToggleAll(in risk: RiskTier) -> Bool {
+        selection.canToggleAll(in: risk, of: scanSnapshot)
     }
 
     func toggleAll(in risk: RiskTier) {
-        hasInitializedSelection = true
-        let items = scanSnapshot.items(for: risk).filter(\.isSelectable)
-        let shouldDeselect = isAllSelected(in: risk)
-        for item in items {
-            if shouldDeselect {
-                deselectAll(of: item)
-            } else {
-                selectAll(of: item)
-            }
-        }
+        selection.toggleAll(in: risk, of: scanSnapshot)
     }
 
-    func toggleSafeVsAllPreset() {
-        hasInitializedSelection = true
-        let safeItems = scanSnapshot.items(for: .safe).filter(\.isSelectable)
-        let reviewItems = scanSnapshot.items(for: .review).filter(\.isSelectable)
-
-        if isOnlySafeSelected {
-            for item in safeItems + reviewItems { selectAll(of: item) }
-        } else {
-            for item in safeItems { selectAll(of: item) }
-            for item in reviewItems { deselectAll(of: item) }
-        }
+    func applyPreset(_ preset: SelectionPreset) {
+        selection.apply(preset, to: scanSnapshot)
     }
 
     func revealPathInFinder(_ path: String) {
@@ -648,26 +649,6 @@ final class AppModel {
             launchAtLoginState = loginController.currentState()
         } catch {
             launchAtLoginError = error.localizedDescription
-        }
-    }
-
-    private func selectAll(of item: ScanItem) {
-        if item.children.isEmpty {
-            selectedItemIDs.insert(item.id)
-        } else {
-            for child in item.children {
-                selectedChildIDs.insert(child.id)
-            }
-        }
-    }
-
-    private func deselectAll(of item: ScanItem) {
-        if item.children.isEmpty {
-            selectedItemIDs.remove(item.id)
-        } else {
-            for child in item.children {
-                selectedChildIDs.remove(child.id)
-            }
         }
     }
 }

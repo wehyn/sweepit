@@ -555,4 +555,11 @@ struct MetricsMonitorSwitchingTests {
         let percent = try #require(await first(of: MetricsMonitor().cpuPercents(initialWarmup: .milliseconds(100))))
         #expect(percent >= 0 && percent <= 100)
     }
+
+    @Test("A reading stops counting as live after a few missed updates")
+    func recentReading() {
+        let snapshot = SystemMetricsSampler().sample()
+        #expect(snapshot.isRecent(now: snapshot.timestamp.addingTimeInterval(2)))
+        #expect(!snapshot.isRecent(now: snapshot.timestamp.addingTimeInterval(60)))
+    }
 }

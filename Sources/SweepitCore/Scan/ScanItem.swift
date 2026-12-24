@@ -126,7 +126,7 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
         return risk == .review && (trashReviewItems || alwaysMovesToTrash)
     }
 
-    /// `true` when bulk selection and the free-up planner must skip this item, so only the user can pick it.
+    /// `true` when bulk selection must skip this item, so only the user can pick it.
     public var isSelectedOnlyByHand: Bool {
         isTrash
     }

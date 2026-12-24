@@ -170,7 +170,8 @@ public struct ReclaimEngine: Sendable {
         }
     }
 
-    private static let cancelledReason = "Cancelled"
+    /// Logged for everything left when the user pressed Stop.
+    static let cancelledReason = "Cancelled"
 
     public let environment: ProbeEnvironment
     public private(set) var pathValidator: PathValidator

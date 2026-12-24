@@ -176,14 +176,7 @@ extension AppModel {
             return
         }
 
-        isCleaning = true
-        cleanProgress = ReclaimProgress(
-            completedTargets: 0,
-            totalTargets: max(1, item.children.count),
-            currentItemTitle: item.title,
-            bytesFreedSoFar: 0
-        )
-
+        let onProgress = beginCleaning(firstTitle: item.title, targetCount: item.children.count)
         let validator = AppActionPlanner.validator(for: item, environment: reclaimEngine.environment)
         let engine = reclaimEngine.replacingPathValidator(validator)
         let expectedKinds = AppActionPlanner.expectedKinds(for: item, app: pending.app)
@@ -194,15 +187,9 @@ extension AppModel {
                 items: [item],
                 options: options,
                 expectedKindsByPath: expectedKinds,
-                onProgress: { [weak self] progress in
-                    Task { @MainActor [weak self] in
-                        self?.cleanProgress = progress
-                    }
-                }
+                onProgress: onProgress
             )
             guard let self else { return }
-            self.isCleaning = false
-            self.cleanProgress = nil
             self.apps.pendingAction = nil
             self.apps.snapshot = self.apps.snapshot?.applying(summary)
             if self.apps.isScanning {
@@ -213,9 +200,8 @@ extension AppModel {
                 appName: pending.app.displayName,
                 summary: summary
             )
-            self.reloadOperationHistory()
-            // Clean tab totals include app caches, so refresh them too.
-            self.refreshStatus()
+            // Also rescans, because the Clean totals include app caches.
+            self.finishCleaning()
         }
     }
 

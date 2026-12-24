@@ -97,11 +97,11 @@ struct SettingsPageView: View {
         model.launchAtLoginError != nil || model.launchAtLoginState == .requiresApproval
     }
 
-    /// Project build folders go to the Trash whatever this switch says.
+    /// Some items don't follow this switch: see `ScanItem.movesToTrash`.
     private var trashSubtitle: String {
         model.trashReviewItems
-            ? "You can put them back until you empty the Trash."
-            : "Review items are deleted for good. Only project build folders still go to the Trash."
+            ? "You can put them back until you empty the Trash. Simulator runtimes and what's already in the Trash are always deleted for good."
+            : "Review items are deleted for good. Only project build folders and unused Node versions still go to the Trash."
     }
 
     private var fullDiskAccessRow: some View {

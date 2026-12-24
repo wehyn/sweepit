@@ -33,9 +33,7 @@ struct AppActionConfirmation: View {
         }
 
         return CleanConfirmationSheet(
-            items: items,
-            trashReviewItems: true,
-            runningAppConflicts: [],
+            plan: CleanPlan(items: items, trashReviewItems: true),
             isCleaning: model.isCleaning,
             progress: model.cleanProgress,
             context: context,

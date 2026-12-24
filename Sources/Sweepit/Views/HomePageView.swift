@@ -34,10 +34,6 @@ struct HomePageView: View {
 
                 if hasItems {
                     reclaimableCaption
-                    if let status = model.insights.planStatus {
-                        FreeUpPlanStatusView(status: status) { model.resetFreeUpPlan() }
-                            .transition(.opacity)
-                    }
                     tierRows
                 } else {
                     emptyOrScanningCard
@@ -46,7 +42,7 @@ struct HomePageView: View {
                 tiles
             }
             .trueColors()
-            .smoothly([hasItems, model.lastCleanSummary != nil, model.shouldShowFDABanner, model.insights.planStatus != nil])
+            .smoothly([hasItems, model.lastCleanSummary != nil, model.shouldShowFDABanner])
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, SweepitTokens.outerPadding)
             .padding(.top, 2)
@@ -58,20 +54,22 @@ struct HomePageView: View {
 
     private var reclaimableCaption: some View {
         SectionCaption(text: reclaimableText) {
-            HStack(spacing: 6) {
-                if !model.scanSnapshot.items(for: .review).isEmpty {
-                    Button(model.isOnlySafeSelected ? "Add Review" : "Safe only") {
-                        model.toggleSafeVsAllPreset()
-                    }
-                    .panelButton(.row)
-                    .disabled(model.isCleaning)
-                    .help(model.isOnlySafeSelected ? "Select everything in Safe and Review" : "Select everything in Safe and nothing in Review")
+            if let preset = model.offeredPreset {
+                Button(preset == .addReview ? "Add Review" : "Safe only") {
+                    model.applyPreset(preset)
                 }
-                if model.totalReclaimableBytes > 0 {
-                    FreeUpPlannerMenu(model: model)
-                }
+                .panelButton(.row)
+                .disabled(model.isCleaning)
+                .help(presetHelp(preset))
             }
         }
+    }
+
+    private func presetHelp(_ preset: SelectionPreset) -> String {
+        guard preset == .addReview else { return "Select everything in Safe and nothing in Review" }
+        return model.scanSnapshot.items.contains(where: \.isTrash)
+            ? "Select everything in Safe and Review except the Trash"
+            : "Select everything in Safe and Review"
     }
 
     private var reclaimableText: String {
@@ -88,11 +86,20 @@ struct HomePageView: View {
             RowDivider()
             tierRow(
                 .review,
-                subtitle: model.trashReviewItems ? "Worth a look, goes to the Trash" : "Worth a look, deleted for good",
+                subtitle: reviewSubtitle,
                 bytes: model.reclaimableReviewBytes
             )
             RowDivider()
             tierRow(.manual, subtitle: "Clean up inside each app or macOS", bytes: model.scanSnapshot.manualBytes)
+        }
+    }
+
+    private var reviewSubtitle: String {
+        let items = model.scanSnapshot.items(for: .review)
+        return switch items.removalOutlook(trashReviewItems: model.trashReviewItems) {
+        case .allToTrash: "Worth a look, goes to the Trash"
+        case .allForGood: "Worth a look, deleted for good"
+        case .mixed: "Worth a look, some deleted for good"
         }
     }
 
@@ -315,12 +322,7 @@ private struct CleanResultNotice: View {
     let onViewLog: () -> Void
     let onDismiss: () -> Void
 
-    /// The engine logs whatever was left after Stop as skipped, with this reason.
-    private var notCleanedCount: Int {
-        summary.outcomes.count { $0.disposition == .skipped && $0.reason == "Cancelled" }
-    }
-
-    private var wasStopped: Bool { notCleanedCount > 0 }
+    private var wasStopped: Bool { summary.wasStopped }
 
     var body: some View {
         NoticeCard(systemImage: symbol, color: color, title: title, message: message) {
@@ -362,14 +364,8 @@ private struct CleanResultNotice: View {
     }
 
     private var message: String {
-        let skipped = summary.skippedCount - notCleanedCount
-        var counts: [String] = []
-        if summary.deletedCount > 0 { counts.append("\(summary.deletedCount) cleared") }
-        if summary.trashedCount > 0 { counts.append("\(summary.trashedCount) moved to the Trash") }
-        if skipped > 0 { counts.append("\(skipped) skipped") }
-        if summary.failedCount > 0 { counts.append("\(summary.failedCount) failed") }
-        if wasStopped { counts.append("\(notCleanedCount) not cleaned") }
-        let countText = counts.isEmpty ? "No changes made" : counts.joined(separator: ", ")
+        let counts = summary.targetCounts.text(deleted: "cleared")
+        let countText = counts.isEmpty ? "No changes made" : counts
         guard wasStopped, let removedText else { return countText }
         return "\(removedText)\n\(countText)"
     }
@@ -391,5 +387,22 @@ struct NoticeDismissButton: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+extension ReclaimTargetCounts {
+    /// "3 cleared, 1 partly removed, 2 failed", or empty when nothing was attempted.
+    func text(deleted deletedVerb: String) -> String {
+        [
+            (deleted, deletedVerb),
+            (trashed, "moved to the Trash"),
+            (partly, "partly removed"),
+            (skipped, "skipped"),
+            (failed, "failed"),
+            (notCleaned, "not cleaned")
+        ]
+        .filter { $0.0 > 0 }
+        .map { "\($0.0) \($0.1)" }
+        .joined(separator: ", ")
     }
 }

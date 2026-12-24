@@ -77,16 +77,15 @@ private struct SelectionSummary {
             }
         }
 
-        // Same rule as `ReclaimEngine`: only Review items can go to the Trash, where they still
-        // take up space. Emptying the Trash is a Safe item, so it counts as freed.
-        let trashed = items.filter { $0.risk == .review && (model.trashReviewItems || $0.alwaysMovesToTrash) }
-        let freedBytes = items.reduce(0) { $0 + $1.bytes } - trashed.reduce(0) { $0 + $1.bytes }
+        // Items in the Trash still take up space.
+        let trashedBytes = items.bytesToTrash(trashReviewItems: model.trashReviewItems)
+        let freedBytes = items.reduce(0) { $0 + $1.bytes } - trashedBytes
         var parts: [String] = []
         if freedBytes > 0 {
             parts.append("\(ByteFormatting.string(from: model.volume.availableBytes + freedBytes)) free after")
         }
-        if !trashed.isEmpty {
-            parts.append("\(Self.size(of: trashed)) to the Trash")
+        if trashedBytes > 0 {
+            parts.append("\(ByteFormatting.string(from: trashedBytes)) to the Trash")
         }
         detail = parts.joined(separator: ", ")
     }
