@@ -149,9 +149,9 @@ struct CleanConfirmationSheet: View {
                 .foregroundStyle(SweepitColor.review)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Running apps detected")
+                Text("Some items are in use")
                     .font(.system(size: 11.5, weight: .semibold))
-                Text("\(appList)\(suffix) \(names.count == 1 ? "is" : "are") currently running. Active app caches will be skipped safely.")
+                Text("\(appList)\(suffix) \(names.count == 1 ? "is" : "are") in use right now and will be skipped.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -297,7 +297,7 @@ struct CleanConfirmationSheet: View {
                     .lineLimit(1)
                 Spacer()
                 if let progress, progress.bytesFreedSoFar > 0 {
-                    Text("Freed \(ByteFormatting.string(from: progress.bytesFreedSoFar))")
+                    Text("Removed \(ByteFormatting.string(from: progress.bytesFreedSoFar))")
                         .font(.system(size: 11))
                         .monospacedDigit()
                         .foregroundStyle(SweepitColor.safe)

@@ -27,6 +27,9 @@ public enum ProjectArtifactRules {
         "Developer", "Projects", "Code", "dev", "src", "Documents/GitHub"
     ]
 
+    /// Hidden folders where coding agents keep git worktrees. The only hidden scan roots allowed.
+    public static let worktreeRootRelativePaths = [".t3/worktrees", ".codex/worktrees", ".cursor/worktrees"]
+
     /// Home folders that may never hold a scan root.
     static let refusedHomeSubtrees = ["Library", "Pictures", "Movies", "Music", "Public", "Applications"]
 
@@ -57,6 +60,7 @@ public enum ProjectArtifactRules {
         let normalized = PathValidator.normalize(path)
         let home = PathValidator.normalize(environment.homeDirectory)
         guard normalized.hasPrefix(home + "/") else { return false }
+        if worktreeRootRelativePaths.contains(String(normalized.dropFirst(home.count + 1))) { return true }
         let relative = normalized.dropFirst(home.count + 1).split(separator: "/")
         guard let first = relative.first else { return false }
         if relative.contains(where: { $0.hasPrefix(".") || $0 == ".." }) { return false }
@@ -65,7 +69,7 @@ public enum ProjectArtifactRules {
 
     /// Existing default roots plus acceptable user folders, symlink-free, without nested duplicates.
     public static func scanRoots(userFolders: [String], environment: ProbeEnvironment) -> [String] {
-        let defaults = defaultRootRelativePaths.map { environment.homePath($0) }
+        let defaults = (defaultRootRelativePaths + worktreeRootRelativePaths).map { environment.homePath($0) }
         let candidates = (defaults + userFolders)
             .filter { isAcceptableScanRoot($0, environment: environment) }
             .map(PathValidator.normalize)

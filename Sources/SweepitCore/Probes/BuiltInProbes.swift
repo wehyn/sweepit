@@ -27,7 +27,7 @@ public enum BuiltInProbes {
                 id: "npm-cache",
                 title: "npm cache",
                 baseNote: "Re-downloads on install",
-                relativePath: ".npm",
+                relativePath: ".npm/_cacache",
                 risk: .safe,
                 category: .developer,
                 iconHint: .terminal
@@ -80,7 +80,7 @@ public enum BuiltInProbes {
             ProjectArtifactsProbe(userFolders: projectFolders),
             LargeManagedDataProbe(),
             LocalSnapshotsProbe()
-        ]
+        ] + KnownCleanupKind.allCases.map(KnownCleanupProbe.init(kind:))
     }
 }
 
@@ -175,10 +175,18 @@ public struct OtherUserCachesProbe: StorageProbe {
         var newestDate: Date?
         var permissionErrors = 0
 
-        for entry in entries where !entry.hasPrefix(".") {
+        // Shared vendor folders are listed one level down so one app's row never covers another's.
+        let candidates = entries.filter { !$0.hasPrefix(".") }.flatMap { entry -> [String] in
+            guard UserCacheRules.sharedVendorFolders.contains(entry) else { return [entry] }
+            let nested = (try? fm.contentsOfDirectory(atPath: (root as NSString).appendingPathComponent(entry))) ?? []
+            return nested.filter { !$0.hasPrefix(".") }.map { "\(entry)/\($0)" }
+        }
+
+        for relative in candidates {
             try Task.checkCancellation()
-            let childPath = ((root as NSString).appendingPathComponent(entry) as NSString).standardizingPath
-            if exclusions.contains(childPath) {
+            let entry = (relative as NSString).lastPathComponent
+            let childPath = ((root as NSString).appendingPathComponent(relative) as NSString).standardizingPath
+            if exclusions.contains(childPath) || UserCacheRules.isRefused(childPath, environment: environment) {
                 continue
             }
 
@@ -194,7 +202,8 @@ public struct OtherUserCachesProbe: StorageProbe {
                 newestDate = newestDate.map { max($0, mod) } ?? mod
             }
 
-            let bundleHint = Self.looksLikeBundleIdentifier(entry) ? entry : nil
+            let bundleHint = UserCacheRules.bundleID(forRelativePath: relative)
+                ?? (Self.looksLikeBundleIdentifier(entry) ? entry : nil)
             children.append(
                 ScanChildItem(
                     id: "\(id)::\(childPath)",

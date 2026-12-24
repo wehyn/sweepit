@@ -46,9 +46,10 @@ public struct RunningAppDetector: Sendable {
     public func detectConflicts(
         for items: [ScanItem],
         runningBundleIDs: Set<String>,
-        runningAppNames: Set<String> = []
+        runningAppNames: Set<String> = [],
+        commandLines: [String] = []
     ) -> [RunningAppConflict] {
-        guard !runningBundleIDs.isEmpty || !runningAppNames.isEmpty else { return [] }
+        guard !runningBundleIDs.isEmpty || !runningAppNames.isEmpty || !commandLines.isEmpty else { return [] }
         let normalizedRunning = runningBundleIDs.map { ($0.lowercased(), $0) }
         let normalizedNames = Self.normalizeAppNames(runningAppNames)
         var conflicts: [RunningAppConflict] = []
@@ -59,7 +60,7 @@ public struct RunningAppDetector: Sendable {
                     item,
                     normalizedRunning: normalizedRunning,
                     normalizedNames: normalizedNames
-                ) {
+                ) ?? processMatch(item.targetPaths, commandLines) {
                     conflicts.append(
                         RunningAppConflict(
                             itemID: item.id,
@@ -75,7 +76,7 @@ public struct RunningAppDetector: Sendable {
                         in: item,
                         normalizedRunning: normalizedRunning,
                         normalizedNames: normalizedNames
-                    ) {
+                    ) ?? processMatch([child.path], commandLines) {
                         conflicts.append(
                             RunningAppConflict(
                                 itemID: item.id,
@@ -137,6 +138,10 @@ public struct RunningAppDetector: Sendable {
         guard !runningBundleIDs.isEmpty else { return nil }
         let normalizedRunning = runningBundleIDs.map { ($0.lowercased(), $0) }
         return firstMatchingBundleID(candidates: [bundleID], normalizedRunning: normalizedRunning)
+    }
+
+    private func processMatch(_ paths: [String], _ commandLines: [String]) -> String? {
+        paths.contains { PathsInUse.contains($0, commandLines: commandLines) } ? PathsInUse.processLabel : nil
     }
 
     private func matchItem(

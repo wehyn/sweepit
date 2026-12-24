@@ -51,6 +51,22 @@ public enum AppSupportCacheRules {
         "component_crx_cache"
     ]
 
+    /// Names other software also uses, e.g. for game data. They count only with Chromium's layout.
+    private static let ambiguousCacheNames: Set<String> = ["Cache", "Cache.noindex", "CachedData", "ShaderCache"]
+
+    /// `true` unless `path` has an ambiguous name and nothing marks it as a Chromium/Electron cache:
+    /// Chromium's own files inside it, or a sibling cache folder only Chromium creates.
+    static func hasExpectedCacheLayout(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        guard ambiguousCacheNames.contains(name) else { return true }
+        let parent = (path as NSString).deletingLastPathComponent
+        let markers = ["Cache_Data", "data_0"].map { POSIXWalk.childPath(path, $0) }
+            + ["Code Cache", "GPUCache"].map { POSIXWalk.childPath(parent, $0) }
+        return markers.contains {
+            if case .success = POSIXWalk.lstatEntry($0) { true } else { false }
+        }
+    }
+
     /// Exact leaf directory names requiring review before removal (moves to Trash by default).
     public static let reviewCacheDirectoryNames: Set<String> = [
         "Service Worker"
@@ -164,7 +180,8 @@ public enum AppSupportCacheRules {
 
                     let nextParts = relativeParts + [name]
                     if safeCacheDirectoryNames.contains(name) {
-                        if tier == .safe && !isDedicatedProbePath(childPath, environment: environment) {
+                        if tier == .safe && !isDedicatedProbePath(childPath, environment: environment)
+                            && hasExpectedCacheLayout(childPath) {
                             matches.append(
                                 MatchedDirectory(
                                     appFolderName: appName,
@@ -274,7 +291,7 @@ public enum AppSupportCacheRules {
         guard let leaf = components.last else { return false }
         switch tier {
         case .safe:
-            guard safeCacheDirectoryNames.contains(leaf) else { return false }
+            guard safeCacheDirectoryNames.contains(leaf), hasExpectedCacheLayout(normalized) else { return false }
             guard !isDedicatedProbePath(normalized, environment: environment) else { return false }
         case .review:
             guard reviewCacheDirectoryNames.contains(leaf) else { return false }

@@ -211,7 +211,8 @@ final class AppModel {
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
             operationLog: operationLogStore,
             runningBundleIDsProvider: runningBundleIDsProvider,
-            runningAppNamesProvider: runningAppNamesProvider
+            runningAppNamesProvider: runningAppNamesProvider,
+            commandLinesProvider: PathsInUse.liveCommandLines
         )
 
         self.menuBarMetric = settings.menuBarMetric
@@ -490,7 +491,8 @@ final class AppModel {
         runningAppConflicts = reclaimEngine.runningAppDetector.detectConflicts(
             for: items,
             runningBundleIDs: runningIDs,
-            runningAppNames: runningNames
+            runningAppNames: runningNames,
+            commandLines: PathsInUse.liveCommandLines()
         )
         isShowingCleanConfirmation = true
     }
