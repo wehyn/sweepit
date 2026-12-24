@@ -8,7 +8,6 @@ enum ScanIconProvider {
     private static var hintCache: [ScanIconHint: NSImage] = [:]
     private static var bundleIconCache: [String: NSImage] = [:]
     private static var bundleNameCache: [String: String] = [:]
-    private static var processIconCache: [String: NSImage] = [:]
     private static var fileIconCache: [String: NSImage] = [:]
 
     /// Resolves and caches a real macOS Finder icon for any filesystem path (folders, apps, files).
@@ -23,33 +22,6 @@ enum ScanIconProvider {
         }
         fileIconCache[key] = icon
         return icon
-    }
-
-    /// Resolves a real macOS app or executable icon for a running process path, cached for live polling.
-    static func processIcon(executablePath: String?) -> NSImage? {
-        guard let path = executablePath, !path.isEmpty else { return nil }
-        let iconTarget = enclosingAppBundlePath(for: path) ?? path
-        if let cached = processIconCache[iconTarget] {
-            return cached
-        }
-        guard FileManager.default.fileExists(atPath: iconTarget) else {
-            return nil
-        }
-        let icon = NSWorkspace.shared.icon(forFile: iconTarget)
-        if processIconCache.count > 256 {
-            processIconCache.removeAll(keepingCapacity: true)
-        }
-        processIconCache[iconTarget] = icon
-        return icon
-    }
-
-    private static func enclosingAppBundlePath(for executablePath: String) -> String? {
-        // Match outer `.app` bundle (skipping nested helper `.app`s only if outer exists;
-        // actually the first `.app/` segment corresponds to the parent user-facing app bundle).
-        guard let range = executablePath.range(of: ".app/") else {
-            return executablePath.hasSuffix(".app") ? executablePath : nil
-        }
-        return String(executablePath[..<range.upperBound].dropLast())
     }
 
     static func image(for hint: ScanIconHint, bundleIdentifierHint: String? = nil) -> NSImage? {

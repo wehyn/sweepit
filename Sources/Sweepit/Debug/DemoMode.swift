@@ -2,13 +2,14 @@
 import AppKit
 import SweepitCore
 import SwiftUI
+import Synchronization
 
 /// Debug builds only. `SWEEPIT_DEMO=1` runs the app on a throwaway home folder in the temporary
 /// directory, with its own settings and logs, so screens can be tried without touching real files.
 ///
 /// With `SWEEPIT_SHOT=/path.png` it shows the panel in a plain window, saves a screenshot and quits.
 /// Optional: `SWEEPIT_PAGE` (home, safe, review, manual, item, applications, diskMap, activity,
-/// macStatus, settings, confirm, cleaning, cleaned, stopped, uninstall, noaccess, empty),
+/// macStatus, quitting, settings, confirm, cleaning, cleaned, stopped, uninstall, noaccess, empty),
 /// `SWEEPIT_DARK=1`, `SWEEPIT_BACKDROP` (wallpaper, white, black, busy), `SWEEPIT_SCROLL` (points).
 @MainActor
 enum DemoMode {
@@ -29,6 +30,8 @@ enum DemoMode {
         let log = OperationLogStore(fileURL: support.appendingPathComponent("operations.jsonl"))
         let settings = AppSettingsStore(defaults: UserDefaults(suiteName: "sweepit.demo")!)
         settings.dismissedFDABanner = false
+        // Real apps must never be listed here, because their Quit buttons would work.
+        let apps = DemoApps()
         let model = AppModel(
             settings: settings,
             fdaChecker: FullDiskAccessChecker(probePaths: [home + (env["SWEEPIT_PAGE"] == "noaccess" ? "/locked" : "")]),
@@ -56,7 +59,9 @@ enum DemoMode {
                 },
                 adminRemover: { _ in .cancelled }
             ),
-            historyStore: HistoryStore(fileURL: support.appendingPathComponent("history.json"))
+            historyStore: HistoryStore(fileURL: support.appendingPathComponent("history.json")),
+            appUsageMonitor: AppUsageMonitor(readProcesses: { apps.processes() }, readRunningApps: { apps.running() }),
+            appQuitter: AppQuitter(lookUp: { apps.handle(pid: $0) }, patience: .seconds(3))
         )
         model.diskMapRootPath = DiskTreeNode.standardizedPath(home)
         model.diskMapDrillStack = [model.diskMapRootPath]
@@ -199,9 +204,64 @@ enum DemoMode {
         case "macStatus":
             model.open(.macStatus)
             await wait { model.cpuHistory.count > 3 }
+        case "quitting":
+            model.open(.macStatus)
+            await wait { !model.appUsage.byMemory.apps.isEmpty }
+            let quitter = model.appUsage.quitter
+            for app in model.appUsage.byMemory.apps where app.name == "Notes" { quitter.quit(app) }
+            await wait { model.appUsage.byMemory.apps.contains { quitter.phase(for: $0) == .stillOpen } }
+            for app in model.appUsage.byMemory.apps where app.name == "Maps" { quitter.quit(app) }
         case "settings": model.open(.settings)
         default: break
         }
+    }
+}
+
+/// Made-up running apps, drawn with icons every Mac has. Quitting one only removes it from this list;
+/// Notes acts as if it asks about unsaved work and has to be force quit.
+private final class DemoApps: Sendable {
+    private static let firstPID: Int32 = 900_000
+    private static let apps: [(name: String, path: String, megabytes: Int64, load: Double)] = [
+        ("Mail", "/System/Applications/Mail.app", 1_840, 0.31),
+        ("Maps", "/System/Applications/Maps.app", 1_210, 0.06),
+        ("Notes", "/System/Applications/Notes.app", 640, 0.02),
+        ("Finder", "/System/Library/CoreServices/Finder.app", 410, 0.01),
+        ("Music", "/System/Applications/Music.app", 385, 0.12),
+        ("Calendar", "/System/Applications/Calendar.app", 220, 0),
+        ("An app with a really long name that has to be shortened", "/System/Applications/Chess.app", 160, 1.4)
+    ]
+    private let closed = Mutex<Set<Int32>>([])
+
+    func running() -> [RunningApp] {
+        let closed = closed.withLock { $0 }
+        return Self.apps.enumerated().compactMap { index, app in
+            let pid = Self.firstPID + Int32(index)
+            guard !closed.contains(pid) else { return nil }
+            return RunningApp(pid: pid, bundleID: "com.example.demo\(index)", name: app.name, bundlePath: app.path, isRegular: true)
+        }
+    }
+
+    func processes() -> [ProcessReading] {
+        let now = Double(DispatchTime.now().uptimeNanoseconds)
+        let apps = running().map { app in
+            let details = Self.apps[Int(app.pid - Self.firstPID)]
+            let wobble = Int64.random(in: -8...8)
+            return ProcessReading(pid: app.pid, startTime: 1, executablePath: details.path + "/Contents/MacOS/app",
+                                  memoryBytes: (details.megabytes + wobble) * 1_048_576, cpuNanoseconds: UInt64(now * details.load))
+        }
+        return apps + [ProcessReading(pid: 899_999, startTime: 1, executablePath: "/usr/local/bin/tool",
+                                      memoryBytes: 2_300 * 1_048_576, cpuNanoseconds: UInt64(now * 0.2))]
+    }
+
+    @MainActor
+    func handle(pid: Int32) -> RunningAppHandle? {
+        guard let app = running().first(where: { $0.pid == pid }) else { return nil }
+        let close: @Sendable () -> Void = { self.closed.withLock { _ = $0.insert(pid) } }
+        return RunningAppHandle(
+            instance: AppInstance(pid: pid, startTime: 1, bundleID: app.bundleID),
+            quit: { if app.name != "Notes" { DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: close) } },
+            forceQuit: close
+        )
     }
 }
 

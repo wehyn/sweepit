@@ -16,7 +16,7 @@ Built from scratch in Swift 6 and SwiftUI for macOS 15+. Uses Liquid Glass on ma
 - **Applications** — Installed apps by size and last use, with leftover-aware uninstall.
 - **Disk map** — Treemap of what uses space.
 - **Activity** — Past cleanups and a 30-day trend of free space, recorded locally after each scan (`~/Library/Application Support/Sweepit/history.json`, ~90 days, at most hourly; Settings → Storage history deletes it).
-- **Mac status** — Live CPU, memory pressure, network & SSD I/O, battery, and top processes.
+- **Mac status** — Live CPU, memory pressure, network & SSD I/O, battery, and the apps using the most memory and CPU. Apps can be quit from the memory list.
 
 ## Development
 

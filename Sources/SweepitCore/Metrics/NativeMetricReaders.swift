@@ -337,16 +337,16 @@ enum NativeMetricReaders {
 
     /// Reads CPU time (in nanoseconds) and resident memory for all accessible processes via `libproc`.
     static func readProcessTaskStats() -> [ProcessTaskRaw] {
-        let initialBytes = proc_listallpids(nil, 0)
-        guard initialBytes > 0 else { return [] }
+        // Unlike `proc_listpids`, `proc_listallpids` returns a PID count; only its buffer size is in bytes.
+        let estimatedCount = proc_listallpids(nil, 0)
+        guard estimatedCount > 0 else { return [] }
 
-        let estimatedCount = Int(initialBytes) / MemoryLayout<pid_t>.stride
-        var pids = [pid_t](repeating: 0, count: estimatedCount + 64)
+        var pids = [pid_t](repeating: 0, count: Int(estimatedCount) + 64)
         let bufferSize = Int32(pids.count * MemoryLayout<pid_t>.stride)
-        let bytesWritten = proc_listallpids(&pids, bufferSize)
-        guard bytesWritten > 0 else { return [] }
+        let writtenCount = proc_listallpids(&pids, bufferSize)
+        guard writtenCount > 0 else { return [] }
 
-        let actualCount = min(pids.count, Int(bytesWritten) / MemoryLayout<pid_t>.stride)
+        let actualCount = min(pids.count, Int(writtenCount))
         let timebase = Timebase.current
         let taskInfoSize = Int32(MemoryLayout<proc_taskinfo>.size)
 
