@@ -572,7 +572,14 @@ public struct ReclaimEngine: Sendable {
             }
         }
 
-        return units
+        // Empty the Trash first. Otherwise a run that also moves items there would delete them for
+        // good, although they were promised to stay recoverable.
+        let trashPath = PathValidator.normalize(environment.homePath(".Trash"))
+        func isInTrash(_ unit: WorkUnit) -> Bool {
+            let path = PathValidator.normalize(unit.path)
+            return path == trashPath || path.hasPrefix(trashPath + "/")
+        }
+        return units.filter(isInTrash) + units.filter { !isInTrash($0) }
     }
 
     private func inferredExpectedKind(itemID: String, path: String) -> FileEntryKind? {
