@@ -266,9 +266,9 @@ final class AppModel {
 
     /// Menu bar readout for the selected size, also previewed in Settings.
     var selectedSizeLabel: String {
-        guard totalReclaimableBytes > 0 else { return isScanning ? "…" : "0 GB" }
         let bytes = selectionTotals.bytes
-        return bytes > 0 ? ByteFormatting.compactMenuBar(from: bytes) : "0 GB"
+        if bytes > 0 { return ByteFormatting.compactMenuBar(from: bytes) }
+        return isScanning && totalReclaimableBytes == 0 ? "…" : "0 GB"
     }
 
     var menuBarLabel: String {
