@@ -11,7 +11,7 @@ public enum MenuBarMetric: String, Codable, Sendable, CaseIterable, Identifiable
     public var title: String {
         switch self {
         case .freeSpace: "Free space"
-        case .reclaimable: "Reclaimable"
+        case .reclaimable: "Selected to clean"
         case .cpuLoad: "CPU load"
         }
     }
