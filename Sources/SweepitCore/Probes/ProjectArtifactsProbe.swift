@@ -89,6 +89,14 @@ public enum ProjectArtifactRules {
         return projectRoot
     }
 
+    /// `true` when nothing in `activityRoot` was worked on lately. Asked again right
+    /// before a clean, because a scan can be days old. Unknown activity counts as recent.
+    static func isIdle(activityRoot: String, now: Date) throws -> Bool {
+        let cutoff = now.addingTimeInterval(-idleThreshold)
+        let newest = try ProjectArtifactsProbe.newestSourceModification(in: activityRoot, stopAfter: cutoff)
+        return newest.map { $0 <= cutoff } ?? false
+    }
+
     /// Lexical check for a user-chosen scan folder: strictly inside home, not hidden, and not in
     /// ~/Library or the media and Applications folders. Existence is checked at scan time.
     public static func isAcceptableScanRoot(_ path: String, environment: ProbeEnvironment) -> Bool {

@@ -394,6 +394,61 @@ struct ReclaimSafetyTests {
         #expect(summary.totalBytesFreed == 16_384)
     }
 
+    @Test("A project worked on since the scan keeps its build folders", arguments: ["app/main.js", "other/new.js"])
+    func skipsProjectsActiveAgain(changedFile: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let old = Date().addingTimeInterval(-40 * 86_400)
+        let repository = fixture.home("Projects/repo")
+        try fixture.write(repository + "/.git/HEAD", modifiedAt: old)
+        try fixture.write(repository + "/app/main.js", modifiedAt: old)
+        try fixture.write(repository + "/app/node_modules/p/i.js", modifiedAt: old)
+        let quiet = fixture.home("Projects/quiet")
+        try fixture.write(quiet + "/main.js", modifiedAt: old)
+        try fixture.write(quiet + "/node_modules/p/i.js", modifiedAt: old)
+        let items = try await ProjectArtifactsProbe().run(walker: DirectoryWalker(), environment: fixture.environment)
+        #expect(items.flatMap(\.children).count == 2)
+
+        try fixture.write(repository + "/" + changedFile)
+        let engine = fixture.engine().allowingTargets(of: items, projectFolders: [])
+        let summary = await engine.reclaim(items: items)
+        #expect(fixture.exists(repository + "/app/node_modules/p/i.js"))
+        #expect(!fixture.exists(quiet + "/node_modules"))
+        #expect(summary.trashedCount == 1 && summary.skippedCount == 1)
+        #expect(summary.outcomes.contains { $0.reason == "Skipped because it changed since the scan" })
+    }
+
+    @Test("Moving hard-linked files to the Trash logs the size the dialog showed, and so does the Trash itself")
+    func trashedBytesMatchTheScan() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let linked = try fixture.write(fixture.home("Library/pnpm/store/v10/linked"), bytes: 1_000_000)
+        try fixture.write(fixture.home("Library/pnpm/store/v10/free"), bytes: 100_000)
+        try FileManager.default.linkItem(atPath: linked, toPath: fixture.root.appendingPathComponent("outside/linked").path)
+        let probe = try #require(BuiltInProbes.all().first { $0.id == "pnpm-store" })
+        let items = try await probe.run(walker: DirectoryWalker(), environment: fixture.environment)
+
+        let summary = await fixture.engine().reclaim(items: items)
+        #expect(summary.trashedCount == 1)
+        #expect(summary.bytesMovedToTrash == items.first?.bytes)
+
+        let inTrash = try fixture.write(fixture.home(".Trash/linked"), bytes: 1_000_000)
+        try FileManager.default.linkItem(atPath: inTrash, toPath: fixture.root.appendingPathComponent("outside/other").path)
+        let free = try fixture.write(fixture.home(".Trash/free"))
+        let trash = try await TrashProbe().run(walker: DirectoryWalker(), environment: fixture.environment)
+        #expect(trash.first?.bytes == (try DirectoryWalker().measure(at: free).allocatedBytes))
+    }
+
+    @Test("The live clock keeps running between scans and stands still during one")
+    func liveClock() async throws {
+        let live = ProbeEnvironment.live()
+        let scan = live.startingScan()
+        let (liveStart, scanStart) = (live.now, scan.now)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(live.now > liveStart)
+        #expect(scan.now == scanStart)
+    }
+
     // MARK: Admin removal
 
     @Test("Admin items share one password prompt and are reported by what is really gone")

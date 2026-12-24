@@ -127,6 +127,8 @@ public struct ReclaimEngine: Sendable {
         private var runningAppsReadAt: ContinuousClock.Instant?
         private var commandLines: [String] = []
         private var commandLinesReadAt: ContinuousClock.Instant?
+        /// By the folder whose files show the activity: many build folders can share one repository.
+        private var projectIsIdle: [String: (value: Bool, readAt: ContinuousClock.Instant)] = [:]
 
         init(engine: ReclaimEngine, options: ReclaimOptions) {
             self.engine = engine
@@ -138,6 +140,21 @@ public struct ReclaimEngine: Sendable {
             let now = ContinuousClock.now
             func isStale(_ readAt: ContinuousClock.Instant?, _ maxAge: Duration) -> Bool {
                 readAt.map { now - $0 >= maxAge } ?? true
+            }
+            if unit.item.id == ProjectArtifactsProbe.itemID {
+                let project = (unit.path as NSString).deletingLastPathComponent
+                let scanRoot = engine.projectScanRoots.first { unit.path.hasPrefix($0 + "/") } ?? project
+                let root = ProjectArtifactRules.activityRoot(for: project, scanRoot: scanRoot)
+                if isStale(projectIsIdle[root]?.readAt, engine.projectActivityMaxAge) {
+                    do {
+                        let isIdle = try ProjectArtifactRules.isIdle(activityRoot: root, now: engine.environment.now)
+                        projectIsIdle[root] = (isIdle, now)
+                    } catch {
+                        // Only thrown after Stop, which every caller checks next.
+                        return nil
+                    }
+                }
+                if projectIsIdle[root]?.value == false { return ReclaimEngine.changedReason }
             }
             if options.skipRunningApps {
                 if isStale(runningAppsReadAt, engine.runningAppsMaxAge) {
@@ -172,6 +189,7 @@ public struct ReclaimEngine: Sendable {
 
     /// Logged for everything left when the user pressed Stop.
     static let cancelledReason = "Cancelled"
+    private static let changedReason = "Skipped because it changed since the scan"
 
     public let environment: ProbeEnvironment
     public private(set) var pathValidator: PathValidator
@@ -189,6 +207,10 @@ public struct ReclaimEngine: Sendable {
     var runningAppsMaxAge: Duration = .milliseconds(100)
     /// How long one reading of the running processes' command lines may be reused.
     var commandLinesMaxAge: Duration = .seconds(3)
+    /// How long one look at a project's files may be reused. A large repository takes a moment to walk.
+    var projectActivityMaxAge: Duration = .seconds(10)
+    /// Folders the project scan covers, to find the repository a build folder belongs to.
+    var projectScanRoots: [String] = []
     /// Lets tests simulate a mounted volume without mounting anything.
     var mountPointCheck: @Sendable (String) -> Bool = ReclaimEngine.isMountPoint
 
@@ -412,7 +434,7 @@ public struct ReclaimEngine: Sendable {
             return .stopped(reason: Self.cancelledReason)
         }
         if isFreshLog(unit: unit, measured: before) {
-            return .stopped(reason: "Skipped because it changed since the scan")
+            return .stopped(reason: Self.changedReason)
         }
         if let reason = inUse.reason(for: unit) { return .stopped(reason: reason) }
         if Task.isCancelled { return .stopped(reason: Self.cancelledReason) }
@@ -421,7 +443,7 @@ public struct ReclaimEngine: Sendable {
         switch mode {
         case .trash:
             _ = try trashHandler(URL(fileURLWithPath: target.path))
-            return .removed(.trashed, bytes: before.allocatedBytes)
+            return .removed(.trashed, bytes: before.reclaimableBytes)
         case .delete:
             do {
                 try FileManager.default.removeItem(atPath: target.path)
@@ -457,11 +479,10 @@ public struct ReclaimEngine: Sendable {
         return POSIXWalk.isOnOtherVolume(entry, rootDevice: folder.st_dev)
     }
 
-    /// A log the scan listed as old but that was written to since. Uses the current time, not
-    /// `environment.now`, which is as old as the engine.
+    /// A log the scan listed as old but that was written to since.
     private func isFreshLog(unit: WorkUnit, measured: WalkSummary) -> Bool {
         guard unit.item.id == "user-logs", let modified = measured.mostRecentModificationDate else { return false }
-        return modified > Date().addingTimeInterval(-Double(OldUserLogsProbe().maxAgeDays) * 86_400)
+        return modified > environment.now.addingTimeInterval(-Double(OldUserLogsProbe().maxAgeDays) * 86_400)
     }
 
     /// Space a removal that failed part-way did free. 0 when that can't be told for sure.

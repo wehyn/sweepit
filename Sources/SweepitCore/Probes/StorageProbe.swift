@@ -4,11 +4,13 @@ import Foundation
 public struct ProbeEnvironment: Sendable {
     public let homeDirectory: String
     public let systemRoot: String
-    public let now: Date
+    /// The current time, except during a scan and in tests, where it stands still.
+    public var now: Date { fixedNow ?? Date() }
     public let minimumReportedBytes: Int64
     /// macOS's per-user cache folder under `/var/folders`. `nil` skips it.
     public let userCacheDirectory: String?
     public let localSnapshotLister: @Sendable () -> [String]
+    private var fixedNow: Date?
     /// Set by `ScanEngine` for the length of one scan.
     private var scanCache: ScanCache?
 
@@ -22,7 +24,7 @@ public struct ProbeEnvironment: Sendable {
     ) {
         self.homeDirectory = (homeDirectory as NSString).standardizingPath
         self.systemRoot = (systemRoot as NSString).standardizingPath
-        self.now = now
+        self.fixedNow = now
         self.minimumReportedBytes = max(1, minimumReportedBytes)
         self.userCacheDirectory = userCacheDirectory
         self.localSnapshotLister = localSnapshotLister
@@ -32,6 +34,7 @@ public struct ProbeEnvironment: Sendable {
     func startingScan() -> ProbeEnvironment {
         var copy = self
         copy.scanCache = ScanCache()
+        copy.fixedNow = now
         return copy
     }
 
@@ -54,11 +57,14 @@ public struct ProbeEnvironment: Sendable {
     }
 
     public static func live() -> ProbeEnvironment {
-        ProbeEnvironment(
+        var environment = ProbeEnvironment(
             homeDirectory: NSHomeDirectory(),
             systemRoot: "/",
             userCacheDirectory: darwinUserCacheDirectory()
         )
+        // The app can stay open for weeks.
+        environment.fixedNow = nil
+        return environment
     }
 
     private static func darwinUserCacheDirectory() -> String? {

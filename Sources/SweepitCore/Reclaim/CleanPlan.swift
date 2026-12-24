@@ -63,11 +63,12 @@ extension ReclaimEngine {
             items.filter(matches).flatMap { $0.children.isEmpty ? $0.targetPaths : $0.children.map(\.path) }
         }
         var validator = pathValidator
+        var scanRoots: [String] = []
 
         let artifacts = paths { $0.id == ProjectArtifactsProbe.itemID }
         if !artifacts.isEmpty {
-            let roots = ProjectArtifactRules.scanRoots(userFolders: projectFolders, environment: environment)
-            validator = validator.addingProjectArtifactTargets(artifacts, scanRoots: roots)
+            scanRoots = ProjectArtifactRules.scanRoots(userFolders: projectFolders, environment: environment)
+            validator = validator.addingProjectArtifactTargets(artifacts, scanRoots: scanRoots)
         }
 
         let appSupport = paths {
@@ -84,6 +85,8 @@ extension ReclaimEngine {
                 kinds: kinds
             )
         }
-        return replacingPathValidator(validator)
+        var engine = replacingPathValidator(validator)
+        engine.projectScanRoots = scanRoots
+        return engine
     }
 }

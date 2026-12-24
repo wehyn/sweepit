@@ -299,7 +299,7 @@ public struct TrashProbe: StorageProbe {
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         let path = environment.homePath(".Trash")
         let summary = try walker.measure(at: path)
-        guard summary.allocatedBytes >= environment.minimumReportedBytes else {
+        guard summary.reclaimableBytes >= environment.minimumReportedBytes else {
             return []
         }
 
@@ -313,7 +313,7 @@ public struct TrashProbe: StorageProbe {
                 subtitle: "\(countLabel) · deleted for good",
                 risk: .review,
                 category: .trash,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: topLevelCount,
                 targetPaths: [path],
                 iconHint: .trash,
