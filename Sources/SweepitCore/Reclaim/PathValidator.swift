@@ -57,6 +57,8 @@ public struct AllowedScope: Equatable, Sendable {
     public let allowedExtensions: Set<String>?
     public let maxDepthFromRoot: Int?
     public let excludedSubpaths: Set<String>
+    /// When `true`, nothing hidden (dot-prefixed) below the root is in scope.
+    public let excludesHiddenEntries: Bool
 
     public init(
         rootPath: String,
@@ -64,7 +66,8 @@ public struct AllowedScope: Equatable, Sendable {
         preserveContainerOnClear: Bool = true,
         allowedExtensions: Set<String>? = nil,
         maxDepthFromRoot: Int? = nil,
-        excludedSubpaths: Set<String> = []
+        excludedSubpaths: Set<String> = [],
+        excludesHiddenEntries: Bool = false
     ) {
         self.rootPath = PathValidator.normalize(rootPath)
         self.allowSelfAsContainer = allowSelfAsContainer
@@ -72,6 +75,13 @@ public struct AllowedScope: Equatable, Sendable {
         self.allowedExtensions = allowedExtensions.map { Set($0.map { $0.lowercased() }) }
         self.maxDepthFromRoot = maxDepthFromRoot
         self.excludedSubpaths = Set(excludedSubpaths.map { PathValidator.normalize($0) })
+        self.excludesHiddenEntries = excludesHiddenEntries
+    }
+
+    /// Ignores letter case, unlike scope matching: an exclusion must hold however the path is spelled.
+    func excludesIgnoringCase(_ path: String) -> Bool {
+        let key = PathValidator.foldedKey(path)
+        return excludedSubpaths.contains { PathValidator.isSameOrInside(key, PathValidator.foldedKey($0)) }
     }
 }
 
@@ -97,10 +107,13 @@ public struct PathValidator: Sendable {
     public let environment: ProbeEnvironment
     public let allowedScopes: [AllowedScope]
 
-    private let protectedExactPaths: Set<String>
-    private let protectedSubtrees: [String]
+    /// Protected locations are compared by `foldedKey`: APFS ignores letter case and Unicode form, so
+    /// `~/library/mail` is `~/Library/Mail`. Allowed scopes and overrides stay case-sensitive.
+    private let protectedExactKeys: Set<String>
+    private let protectedSubtrees: [(path: String, key: String)]
     /// Sweepit's own bundle. Always refused, including by app-owned validators.
     private let selfBundlePath: String?
+    private let selfBundleKeys: [String]
     /// Set only by `forAppOwnedTargets`: lets its exact app-owned scopes reach inside
     /// `appOverridableSubtrees`. No other protected subtree can ever be overridden.
     private let permitsAppOwnedLocations: Bool
@@ -131,9 +144,12 @@ public struct PathValidator: Sendable {
     ) {
         self.environment = environment
         self.allowedScopes = allowedScopes
-        self.protectedExactPaths = Self.buildProtectedExactPaths(for: environment)
-        self.protectedSubtrees = Self.buildProtectedSubtrees(for: environment)
-        self.selfBundlePath = selfBundlePath.map(Self.normalize)
+        self.protectedExactKeys = Set(Self.buildProtectedExactPaths(for: environment).map(Self.foldedKey))
+        self.protectedSubtrees = Self.buildProtectedSubtrees(for: environment).map { ($0, Self.foldedKey($0)) }
+        let ownBundle = selfBundlePath.map(Self.normalize)
+        self.selfBundlePath = ownBundle
+        self.selfBundleKeys = [ownBundle, ownBundle.flatMap { Self.canonicalPath(of: $0, environment: environment) }]
+            .compactMap { $0.map(Self.foldedKey) }
         self.permitsAppOwnedLocations = permitsAppOwnedLocations
         self.projectArtifactPaths = projectArtifactPaths
     }
@@ -250,10 +266,13 @@ public struct PathValidator: Sendable {
     ) throws -> ValidatedTarget {
         guard !rawPath.isEmpty,
               rawPath.hasPrefix("/"),
-              !rawPath.contains("\0"),
-              !rawPath.contains("\n"),
-              !rawPath.contains("\r") else {
+              !rawPath.unicodeScalars.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }) else {
             throw PathValidationError.emptyOrRelativePath
+        }
+        // A name starting with a combining mark fuses with the "/" before it into one `Character`,
+        // which would hide that component from the checks below.
+        guard rawPath.count(where: { $0 == "/" }) == rawPath.utf8.count(where: { $0 == UInt8(ascii: "/") }) else {
+            throw PathValidationError.outOfAllowedScope(rawPath)
         }
 
         // Reject any `..` or `.` segment on the raw path BEFORE standardization.
@@ -268,7 +287,9 @@ public struct PathValidator: Sendable {
 
         // Check protected roots against both the trimmed raw path and normalized path
         // (catches `/private/etc` as well as `/etc`).
-        if isProtected(trimmedRaw, matchedScope: matchedScope) || isProtected(normalized, matchedScope: matchedScope) {
+        let overridden = overriddenSubtrees(for: normalized, matchedScope: matchedScope)
+        if isProtected(trimmedRaw, overridden: overriddenSubtrees(for: trimmedRaw, matchedScope: matchedScope))
+            || isProtected(normalized, overridden: overridden) {
             throw PathValidationError.protectedPath(normalized)
         }
 
@@ -299,6 +320,17 @@ public struct PathValidator: Sendable {
 
         // Belt-and-suspenders realpath containment check against the scope root.
         try verifyRealPathContainment(targetPath: normalized, scopeRoot: matchedScope.rootPath)
+
+        // The path the disk itself reports has the true letter case; the same refusals must hold for it.
+        guard let canonical = Self.canonicalPath(of: normalized, environment: environment) else {
+            throw PathValidationError.itemNotFound(normalized)
+        }
+        if isProtected(canonical, overridden: overridden) {
+            throw PathValidationError.protectedPath(normalized)
+        }
+        if matchedScope.excludesIgnoringCase(canonical) {
+            throw PathValidationError.outOfAllowedScope(normalized)
+        }
 
         if let expectedKind, actualKind != expectedKind {
             throw PathValidationError.unexpectedFileType(
@@ -398,10 +430,14 @@ public struct PathValidator: Sendable {
                 allowSelfAsContainer: true,
                 preserveContainerOnClear: true
             ),
+            // Single runtime images only: the folder also holds CoreSimulator's own registry.
             AllowedScope(
                 rootPath: environment.systemPath("Library/Developer/CoreSimulator/Images"),
-                allowSelfAsContainer: true,
-                preserveContainerOnClear: true
+                allowSelfAsContainer: false,
+                preserveContainerOnClear: false,
+                maxDepthFromRoot: 1,
+                excludedSubpaths: [environment.systemPath("Library/Developer/CoreSimulator/Images/images.plist")],
+                excludesHiddenEntries: true
             ),
             AllowedScope(
                 rootPath: environment.homePath("Downloads"),
@@ -552,26 +588,28 @@ public struct PathValidator: Sendable {
         ]
     }
 
-    private func isProtected(_ path: String, matchedScope: AllowedScope?) -> Bool {
-        if protectedExactPaths.contains(path) || UserCacheRules.isRefused(path, environment: environment) {
-            return true
-        }
-        if let selfBundlePath, path == selfBundlePath || path.hasPrefix(selfBundlePath + "/") {
-            return true
-        }
-        var overridable = (permitsAppOwnedLocations && matchedScope != nil)
-            ? Self.appOverridableSubtrees(for: environment)
-            : []
-        if let matchedScope, path == matchedScope.rootPath, projectArtifactPaths.contains(path) {
+    /// Protected subtrees that `matchedScope` lets this exact spelling of `path` sit inside.
+    private func overriddenSubtrees(for path: String, matchedScope: AllowedScope?) -> Set<String> {
+        guard let matchedScope else { return [] }
+        var overridable = permitsAppOwnedLocations ? Self.appOverridableSubtrees(for: environment) : []
+        if path == matchedScope.rootPath, projectArtifactPaths.contains(path) {
             overridable.formUnion(Self.projectOverridableSubtrees(for: environment))
         }
-        for subtree in protectedSubtrees where path == subtree || path.hasPrefix(subtree + "/") {
-            if path != subtree && overridable.contains(subtree) {
-                continue
-            }
+        return overridable.filter { path.hasPrefix($0 + "/") }
+    }
+
+    private func isProtected(_ path: String, overridden: Set<String>) -> Bool {
+        let key = Self.foldedKey(path)
+        if protectedExactKeys.contains(key) || UserCacheRules.isRefused(path, environment: environment) {
             return true
         }
-        return false
+        if selfBundleKeys.contains(where: { Self.isSameOrInside(key, $0) }) {
+            return true
+        }
+        return protectedSubtrees.contains { subtree in
+            guard Self.isSameOrInside(key, subtree.key) else { return false }
+            return key == subtree.key || !overridden.contains(subtree.path)
+        }
     }
 
     // MARK: - Scope Matching
@@ -595,11 +633,19 @@ public struct PathValidator: Sendable {
             if isExcluded {
                 continue
             }
+            // Excluded only when ignoring case: refuse outright instead of trying the next scope.
+            if scope.excludesIgnoringCase(normalizedPath) {
+                return nil
+            }
 
             // Check relative depth limit if configured.
             let relative = String(normalizedPath.dropFirst(prefix.count))
             let depth = relative.split(separator: "/", omittingEmptySubsequences: true).count
             if let maxDepth = scope.maxDepthFromRoot, depth > maxDepth {
+                continue
+            }
+            if scope.excludesHiddenEntries,
+               relative.utf8.split(separator: UInt8(ascii: "/")).contains(where: { $0.first == UInt8(ascii: ".") }) {
                 continue
             }
 
@@ -727,6 +773,32 @@ public struct PathValidator: Sendable {
         }
         defer { free(cString) }
         return String(cString: cString)
+    }
+
+    /// The on-disk spelling of `path`, or `nil` when it is missing. The home, system and user cache
+    /// roots keep the spelling the rules use (`/var/…` rather than `/private/var/…`).
+    static func canonicalPath(of path: String, environment: ProbeEnvironment) -> String? {
+        guard let resolved = resolveRealPath(path) else { return nil }
+        let roots = [environment.homeDirectory, environment.systemRoot, environment.userCacheDirectory]
+            .compactMap { $0.map(normalize) }
+        for root in roots where root != "/" {
+            guard let resolvedRoot = resolveRealPath(root), isSameOrInside(resolved, resolvedRoot) else { continue }
+            return root + String(decoding: resolved.utf8.dropFirst(resolvedRoot.utf8.count), as: UTF8.self)
+        }
+        return resolved
+    }
+
+    /// Equal for every spelling a case-insensitive volume treats as the same name. For refusals only.
+    static func foldedKey(_ path: String) -> String {
+        path.decomposedStringWithCanonicalMapping
+            .folding(options: .caseInsensitive, locale: nil)
+            .decomposedStringWithCanonicalMapping
+    }
+
+    /// Byte-wise, so a combining mark after a "/" cannot hide the boundary.
+    static func isSameOrInside(_ key: String, _ root: String) -> Bool {
+        let rest = key.utf8.dropFirst(root.utf8.count)
+        return key.utf8.starts(with: root.utf8) && (rest.isEmpty || rest.first == UInt8(ascii: "/"))
     }
 
     static func normalize(_ path: String) -> String {
