@@ -1,135 +1,119 @@
 import SweepitCore
 import SwiftUI
 
-/// Milestone 7 settings: low-space alert, project folders for build output, and Forget history.
+/// Settings for the low-space alert, project folders and stored history.
 struct SettingsInsightsSection: View {
-    @Bindable var model: AppModel
+    let model: AppModel
 
-    @State private var isShowingProjectFolders = false
     @State private var isConfirmingForget = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            lowSpaceAlert
-            projectFolders
-            forgetHistory
-        }
-        .padding(.horizontal, 6)
+        alerts
+        projects
+        history
     }
 
-    private var lowSpaceAlert: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text("Warn when free space drops below")
-                    .font(.system(size: 12.5))
-                    .fixedSize(horizontal: false, vertical: true)
+    // MARK: - Alerts
 
-                Spacer(minLength: 2)
-
-                Picker("", selection: Binding(
-                    get: { model.insights.lowSpaceThreshold },
-                    set: { model.setLowSpaceThreshold($0) }
-                )) {
-                    ForEach(LowSpaceThreshold.allCases) { threshold in
-                        Text(threshold.title).tag(threshold)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .fixedSize()
-
-                Toggle("Warn when free space drops below", isOn: Binding(
-                    get: { model.insights.lowSpaceAlertEnabled },
-                    set: { model.setLowSpaceAlertEnabled($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+    private var alerts: some View {
+        Section("Alerts") {
+            Toggle(isOn: Binding(
+                get: { model.insights.lowSpaceAlertEnabled },
+                set: { model.setLowSpaceAlertEnabled($0) }
+            )) {
+                SettingsLabel(
+                    title: "Low space alert",
+                    subtitle: model.insights.notificationMessage ?? "Notifies you once when free space runs low.",
+                    isWarning: model.insights.notificationMessage != nil
+                )
             }
-            Text(model.insights.notificationMessage ?? "Notifies once when free space drops below this")
-                .font(.system(size: 10.5))
-                .foregroundStyle(model.insights.notificationMessage == nil ? Color.secondary : SweepitColor.review)
-                .fixedSize(horizontal: false, vertical: true)
+            Picker("Alert when free space is below", selection: Binding(
+                get: { model.insights.lowSpaceThreshold },
+                set: { model.setLowSpaceThreshold($0) }
+            )) {
+                ForEach(LowSpaceThreshold.allCases) { threshold in
+                    Text(threshold.title).tag(threshold)
+                }
+            }
         }
     }
 
-    private var projectFolders: some View {
-        DisclosureGroup(isExpanded: $isShowingProjectFolders) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(model.existingDefaultProjectRoots, id: \.self) { path in
-                    folderRow(path, removable: false)
-                }
-                ForEach(model.insights.projectFolders, id: \.self) { path in
-                    folderRow(path, removable: true)
-                }
-                if model.existingDefaultProjectRoots.isEmpty && model.insights.projectFolders.isEmpty {
-                    Text("No project folders found")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                Button("Add Folder…") {
-                    model.addProjectFolder()
-                }
-                .buttonStyle(.link)
-                .font(.system(size: 11.5))
-                if let message = model.insights.projectFolderMessage {
-                    Text(message)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(SweepitColor.review)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    // MARK: - Projects
+
+    private var projects: some View {
+        let defaults = model.existingDefaultProjectRoots
+        let added = model.insights.projectFolders
+        return Section("Projects") {
+            ForEach(defaults, id: \.self) { path in
+                folderRow(path, removable: false)
             }
-            .padding(.top, 3)
-        } label: {
-            Text("Project folders")
-                .font(.system(size: 12.5))
+            ForEach(added, id: \.self) { path in
+                folderRow(path, removable: true)
+            }
+            LabeledContent {
+                Button("Add Folder…") { model.addProjectFolder() }
+            } label: {
+                SettingsLabel(
+                    title: defaults.isEmpty && added.isEmpty ? "No project folders found" : "Project folders",
+                    subtitle: model.insights.projectFolderMessage ?? "Sweepit looks here for old build folders.",
+                    isWarning: model.insights.projectFolderMessage != nil
+                )
+            }
         }
     }
 
     private func folderRow(_ path: String, removable: Bool) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "folder")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-            Text(abbreviated(path))
-                .font(.system(size: 11))
-                .foregroundStyle(removable ? .primary : .secondary)
+        LabeledContent {
+            if removable {
+                Button("Stop scanning \(abbreviated(path))", systemImage: "minus.circle") {
+                    model.removeProjectFolder(path)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Stop scanning this folder")
+            } else {
+                Text("Built in")
+            }
+        } label: {
+            Label(abbreviated(path), systemImage: "folder")
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: 2)
-            if removable {
-                Button {
-                    model.removeProjectFolder(path)
-                } label: {
-                    Image(systemName: "minus.circle")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Stop scanning this folder")
-            }
-        }
-    }
-
-    private var forgetHistory: some View {
-        Button("Forget history…") {
-            isConfirmingForget = true
-        }
-        .buttonStyle(.link)
-        .font(.system(size: 11.5))
-        .disabled(!model.hasHistory)
-        .confirmationDialog("Forget storage history?", isPresented: $isConfirmingForget) {
-            Button("Forget History", role: .destructive) {
-                model.forgetHistory()
-            }
-        } message: {
-            Text("Deletes the free-space and item-size history stored on this Mac. The operation log is kept.")
+                .help(path)
         }
     }
 
     private func abbreviated(_ path: String) -> String {
         let home = NSHomeDirectory()
         return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    // MARK: - History
+
+    private var history: some View {
+        Section("History") {
+            LabeledContent {
+                Button("Show…") { model.openOperationLog() }
+                    .accessibilityLabel("Show Activity")
+            } label: {
+                SettingsLabel(title: "Activity", subtitle: "Everything Sweepit has removed.")
+            }
+            LabeledContent {
+                Button("Forget…") { isConfirmingForget = true }
+                    .accessibilityLabel("Forget storage history")
+                    .disabled(!model.hasHistory)
+            } label: {
+                SettingsLabel(
+                    title: "Storage history",
+                    subtitle: model.hasHistory ? "Past free space and item sizes, kept on this Mac." : "Nothing stored yet."
+                )
+            }
+        }
+        .confirmationDialog("Forget storage history?", isPresented: $isConfirmingForget) {
+            Button("Forget History", role: .destructive) {
+                model.forgetHistory()
+            }
+        } message: {
+            Text("Deletes the free space and item size history stored on this Mac. Your Activity list is kept.")
+        }
     }
 }

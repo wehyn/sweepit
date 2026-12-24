@@ -3,44 +3,6 @@ import Foundation
 import Observation
 import SweepitCore
 
-enum SweepitTab: String, CaseIterable, Identifiable {
-    case clean
-    case explore
-    case live
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .clean: "Clean"
-        case .explore: "Explore"
-        case .live: "Live"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .clean: "sparkles"
-        case .explore: "square.grid.2x2"
-        case .live: "waveform.path.ecg"
-        }
-    }
-}
-
-enum ExploreSubtab: String, CaseIterable, Identifiable {
-    case diskMap
-    case apps
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .diskMap: "Disk map"
-        case .apps: "Apps"
-        }
-    }
-}
-
 enum SelectionState: Equatable {
     case none
     case partial
@@ -50,29 +12,17 @@ enum SelectionState: Equatable {
 @MainActor
 @Observable
 final class AppModel {
-    var selectedTab: SweepitTab = .clean {
+    /// Pages opened on top of the home page. Empty means home. Changed by `open(_:)` and `goBack()`.
+    var pageStack: [PanelPage] = [] {
         didSet {
-            updateMetricsPolling()
-            startDiskMapScanIfNeeded()
-            startAppsInventoryIfNeeded()
+            guard oldValue != pageStack else { return }
+            isGoingBack = pageStack.count < oldValue.count
+            pageDidChange()
         }
     }
-    var exploreSubtab: ExploreSubtab = .diskMap {
-        didSet {
-            startDiskMapScanIfNeeded()
-            startAppsInventoryIfNeeded()
-        }
-    }
-    var isShowingSettings = false {
-        didSet {
-            if isShowingSettings && liveSnapshot == nil && activePollingMode == .paused {
-                fetchOneShotLivePreview()
-            }
-        }
-    }
+    /// Direction of the last page change, for its animation.
+    private(set) var isGoingBack = false
     var isShowingCleanConfirmation = false
-    var isShowingOperationLog = false
-    var isTrendExpanded = false
 
     var isScanning = false
     var completedProbes = 0
@@ -83,6 +33,7 @@ final class AppModel {
     var isCleaning = false
     var cleanProgress: ReclaimProgress?
     var lastCleanSummary: ReclaimRunSummary?
+    var isStoppingClean = false
     var runningAppConflicts: [RunningAppConflict] = []
     var operationHistory: [ReclaimRunSummary] = []
 
@@ -102,8 +53,6 @@ final class AppModel {
     var selectedChildIDs: Set<String> = [] {
         didSet { if oldValue != selectedChildIDs { selectionDidChange() } }
     }
-    /// Expanded parent item IDs in the Clean list.
-    var expandedItemIDs: Set<String> = []
     private var hasInitializedSelection = false
 
     var menuBarMetric: MenuBarMetric {
@@ -380,7 +329,9 @@ final class AppModel {
         }
     }
 
-    private func fetchOneShotLivePreview() {
+    /// Settings previews the CPU menu bar readout, which needs one sample when nothing is polling.
+    func fetchOneShotLivePreviewIfNeeded() {
+        guard liveSnapshot == nil, activePollingMode == .paused else { return }
         previewSampleTask?.cancel()
         let monitor = metricsMonitor
         previewSampleTask = Task { [weak self] in
@@ -390,9 +341,9 @@ final class AppModel {
         }
     }
 
-    private func updateMetricsPolling() {
+    func updateMetricsPolling() {
         let desired: MetricsPollingMode
-        if isPanelVisible && selectedTab == .live {
+        if isPanelVisible && page == .macStatus {
             desired = .active
         } else if menuBarMetric == .cpuLoad {
             desired = .background
@@ -462,7 +413,9 @@ final class AppModel {
                     if snapshot.isComplete {
                         self.hasInitializedSelection = true
                     }
-                } else {
+                } else if snapshot.isComplete {
+                    // Partial snapshots miss items that are still being scanned, so pruning
+                    // against them would untick everything on each rescan.
                     let validLeafIDs = Set(snapshot.items.filter { $0.isSelectable && $0.children.isEmpty }.map(\.id))
                     let validChildIDs = Set(snapshot.items.filter(\.isSelectable).flatMap { $0.children.map(\.id) })
                     self.selectedItemIDs.formIntersection(validLeafIDs)
@@ -502,6 +455,10 @@ final class AppModel {
         guard !isCleaning, !itemsToClean.isEmpty else { return }
 
         isCleaning = true
+        isShowingCleanConfirmation = false
+        isStoppingClean = false
+        lastCleanSummary = nil
+        pageStack = []
         cleanProgress = ReclaimProgress(
             completedTargets: 0,
             totalTargets: max(1, selectedLeafCount),
@@ -530,10 +487,19 @@ final class AppModel {
             self.isCleaning = false
             self.cleanProgress = nil
             self.lastCleanSummary = summary
-            self.isShowingCleanConfirmation = false
+            self.cleanTask = nil
+            self.isStoppingClean = false
             self.reloadOperationHistory()
             self.refreshStatus()
         }
+    }
+
+    /// Stops after the file being removed now. Everything already removed stays removed; the rest is
+    /// logged as skipped.
+    func stopCleaning() {
+        guard isCleaning, apps.pendingAction == nil, cleanTask != nil, !isStoppingClean else { return }
+        isStoppingClean = true
+        cleanTask?.cancel()
     }
 
     func dismissCleanSummary() {
@@ -546,8 +512,7 @@ final class AppModel {
 
     func openOperationLog() {
         reloadOperationHistory()
-        isShowingSettings = false
-        isShowingOperationLog = true
+        open(.activity)
     }
 
     func clearOperationLog() {
@@ -606,15 +571,6 @@ final class AppModel {
             selectedChildIDs.remove(child.id)
         } else {
             selectedChildIDs.insert(child.id)
-        }
-    }
-
-    func toggleExpanded(for item: ScanItem) {
-        guard !item.children.isEmpty else { return }
-        if expandedItemIDs.contains(item.id) {
-            expandedItemIDs.remove(item.id)
-        } else {
-            expandedItemIDs.insert(item.id)
         }
     }
 

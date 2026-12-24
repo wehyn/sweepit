@@ -200,7 +200,7 @@ public struct ProjectArtifactsProbe: StorageProbe {
             ScanItem(
                 id: id,
                 title: "Project build folders",
-                subtitle: "\(folderLabel) in \(projectLabel) · click to inspect",
+                subtitle: "\(folderLabel) in \(projectLabel)",
                 risk: .review,
                 category: .developer,
                 bytes: total,

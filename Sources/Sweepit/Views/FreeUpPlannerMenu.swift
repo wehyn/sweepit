@@ -2,7 +2,7 @@ import SweepitCore
 import SwiftUI
 
 /// "Free up…" menu. Picking a target only changes the selection; cleaning still needs the
-/// confirmation sheet.
+/// confirmation dialog.
 struct FreeUpPlannerMenu: View {
     @Bindable var model: AppModel
 
@@ -14,50 +14,46 @@ struct FreeUpPlannerMenu: View {
                 }
             }
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .panelButton(.row)
         .menuIndicator(.hidden)
         .fixedSize()
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(SweepitColor.safe)
         .disabled(!model.canPlanFreeUp)
         .help("Select the least costly items that free a target amount")
     }
 }
 
-/// "Auto-selected N items · Reset" line shown after a plan, until the selection is edited.
+/// "Picked N items for you" line with Reset, shown after a plan, until the selection is edited.
 struct FreeUpPlanStatusView: View {
     let status: FreeUpPlanStatus
     let onReset: () -> Void
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Image(systemName: status.shortfallBytes > 0 ? "exclamationmark.circle" : "wand.and.stars")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(status.shortfallBytes > 0 ? SweepitColor.review : SweepitColor.safe)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(status.shortfallBytes > 0 ? SweepitColor.warningText : SweepitColor.muted)
+                .accessibilityHidden(true)
             Text(message)
-                .font(.system(size: 11))
+                .font(.callout)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SweepitColor.muted)
                 .lineLimit(1)
-                .truncationMode(.middle)
-            Text("·")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
             Button("Reset", action: onReset)
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(SweepitColor.safe)
-            Spacer(minLength: 0)
+                .buttonStyle(.link)
+                .help("Go back to your earlier selection")
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, SweepitTokens.headingInset)
+        .padding(.bottom, -8)
     }
 
     private var message: String {
         let noun = status.selectedCount == 1 ? "item" : "items"
-        let base = "Auto-selected \(status.selectedCount) \(noun)"
+        let base = "Picked \(status.selectedCount) \(noun) for you"
         guard status.shortfallBytes > 0 else { return base }
         let short = ByteFormatting.string(from: status.shortfallBytes)
         let target = ByteFormatting.string(from: status.targetBytes)
-        return "\(base) · \(short) short of \(target)"
+        return "\(base), \(short) short of \(target)"
     }
 }

@@ -11,7 +11,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct SweepitApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
+
+    init() {
+        #if DEBUG
+        let model = DemoMode.isOn ? DemoMode.makeModel() : AppModel()
+        _model = State(initialValue: model)
+        if DemoMode.isOn {
+            Task { @MainActor in DemoMode.startScreenshotIfRequested(model: model) }
+        }
+        #else
+        _model = State(initialValue: AppModel())
+        #endif
+    }
 
     var body: some Scene {
         MenuBarExtra {

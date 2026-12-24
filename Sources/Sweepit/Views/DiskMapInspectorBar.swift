@@ -1,7 +1,7 @@
 import SweepitCore
 import SwiftUI
 
-/// Bottom bar describing the hovered tile, else the pinned (clicked) tile, else the current folder.
+/// Bottom card describing the hovered tile, else the pinned (clicked) tile, else the current folder.
 struct DiskMapInspectorBar: View {
     @Bindable var model: AppModel
 
@@ -20,142 +20,127 @@ struct DiskMapInspectorBar: View {
             if let node = inspected {
                 content(for: node)
             } else {
-                Text("Hover a block to inspect it · double-click a folder to open it")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("Point at a block to see details. Double-click a folder to open it.")
+                    .font(.subheadline)
+                    .foregroundStyle(SweepitColor.muted)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 66, maxHeight: 66)
-        .sweepitCard(padding: 9)
+        // Fixed, so the treemap above never changes size while the pointer moves.
+        .frame(maxWidth: .infinity)
+        .frame(height: 68)
+        .sweepitCard(padding: 12)
     }
 
     private func content(for node: DiskTreeNode) -> some View {
         let isFolderItself = node.id == folder?.id
+        return VStack(alignment: .leading, spacing: 10) {
+            details(for: node, isFolderItself: isFolderItself)
+            actions(for: node, isFolderItself: isFolderItself)
+        }
+    }
+
+    private func details(for node: DiskTreeNode, isFolderItself: Bool) -> some View {
         let parentBytes = max(1, folder?.bytes ?? node.bytes)
         let percent = isFolderItself ? 100 : min(100, Double(node.bytes) / Double(parentBytes) * 100)
-        let match = model.diskReclaimMatch(for: node)
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                icon(for: node)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 5) {
-                        Text(node.name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let match {
-                            riskBadge(match.risk)
-                        }
-                        Spacer(minLength: 4)
-                        Text(ByteFormatting.adaptive(from: node.bytes))
-                            .font(.system(size: 12, weight: .semibold))
-                            .monospacedDigit()
-                        Text(DiskMapFormatting.percent(percent))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 5) {
-                        Text(DiskMapFormatting.abbreviatedPath(node.path))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        Text(DiskMapFormatting.itemCount(node.itemCount))
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(.tertiary)
+        return HStack(spacing: 10) {
+            icon(for: node)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(node.name)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let match = model.diskReclaimMatch(for: node) {
+                        riskBadge(match.risk)
                     }
                 }
+                Text(DiskMapFormatting.abbreviatedPath(node.path))
+                    .font(.subheadline)
+                    .foregroundStyle(SweepitColor.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(node.path)
             }
-
-            HStack(spacing: 6) {
-                if node.isDrillable && !isFolderItself {
-                    actionButton("Open", systemImage: "arrow.down.right.square") {
-                        model.drillIntoDiskNode(node)
-                    }
-                }
-                if node.kind != .otherGroup {
-                    actionButton("Finder", systemImage: "folder") {
-                        model.revealPathInFinder(node.path)
-                    }
-                }
-                if let match {
-                    cleanButton(for: node, match: match)
-                }
-                Spacer(minLength: 2)
-                if node.kind == .otherGroup {
-                    Text("\(node.children.count) small items grouped")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 1) {
+                RowValue(text: ByteFormatting.adaptive(from: node.bytes))
+                Text("\(DiskMapFormatting.percent(percent)) · \(DiskMapFormatting.itemCount(node.itemCount))")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(SweepitColor.muted)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
+        .frame(height: 32)
+    }
+
+    private func actions(for node: DiskTreeNode, isFolderItself: Bool) -> some View {
+        HStack(spacing: 6) {
+            if node.isDrillable && !isFolderItself {
+                Button("Open") { model.drillIntoDiskNode(node) }
+            }
+            if node.kind != .otherGroup {
+                Button("Show in Finder") { model.revealPathInFinder(node.path) }
+            }
+            if let match = model.diskReclaimMatch(for: node) {
+                cleanButton(for: node, match: match)
+            }
+            Spacer(minLength: 2)
+            if node.kind == .otherGroup {
+                note("\(node.children.count) small items grouped")
+            } else if isFolderItself {
+                note("Double-click a folder to open it")
+            }
+        }
+        .panelButton(.row)
+        .frame(height: 26)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(SweepitColor.muted)
+            .lineLimit(1)
     }
 
     @ViewBuilder
     private func icon(for node: DiskTreeNode) -> some View {
         if node.kind == .otherGroup {
-            Image(systemName: "square.grid.2x2")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(SweepitColor.controlFill))
+            TileIcon(systemImage: "square.grid.2x2", color: SweepitColor.manual)
         } else {
             Image(nsImage: ScanIconProvider.fileIcon(forPath: node.path))
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
         }
     }
 
-    /// Only edits the Clean selection; removal still goes through the Clean tab's confirmation sheet.
+    /// Only edits the Clean selection; removal still goes through the Clean confirmation.
     private func cleanButton(for node: DiskTreeNode, match: DiskReclaimMatch) -> some View {
         let isQueued = model.isDiskNodeQueuedForClean(node)
-        let tint = match.risk == .safe ? SweepitColor.safe : SweepitColor.review
         return Button {
             model.toggleDiskNodeInClean(node)
         } label: {
-            HStack(spacing: 3.5) {
+            HStack(spacing: 4) {
                 Image(systemName: isQueued ? "checkmark" : "plus")
-                    .font(.system(size: 9.5, weight: .bold))
-                Text(isQueued ? "In Clean" : "Clean")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.caption.weight(.bold))
+                Text(isQueued ? "In Clean" : "Add to Clean")
             }
-            .foregroundStyle(isQueued ? .white : tint)
-            .padding(.horizontal, 8)
-            .frame(height: 21)
-            .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(isQueued ? tint : tint.opacity(0.14)))
         }
-        .buttonStyle(.plain)
+        .accessibilityAddTraits(isQueued ? .isSelected : [])
         .help(isQueued ? "Remove \(match.title) from the Clean selection" : "Add \(match.title) to the Clean selection")
     }
 
-    private func actionButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10, weight: .medium))
-                Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
-            }
-            .padding(.horizontal, 7.5)
-            .frame(height: 21)
-            .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(SweepitColor.controlFill))
-        }
-        .buttonStyle(.plain)
-    }
-
+    /// The colour is only a tint: coloured text this small is hard to read on glass.
     private func riskBadge(_ risk: RiskTier) -> some View {
-        let color = risk == .safe ? SweepitColor.safe : SweepitColor.review
-        return Text(risk == .safe ? "Safe" : "Review")
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 1.5)
-            .background(Capsule().fill(color.opacity(0.14)))
+        Text(risk.shortTitle)
+            .font(.subheadline.weight(.medium))
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .background(risk.tint.opacity(0.28), in: Capsule())
     }
 }

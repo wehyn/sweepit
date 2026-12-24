@@ -18,7 +18,13 @@ let package = Package(
         .executableTarget(
             name: "Sweepit",
             dependencies: ["SweepitCore"],
-            path: "Sources/Sweepit"
+            path: "Sources/Sweepit",
+            linkerSettings: [
+                // `swift build` marks the app as built with the macOS 15 SDK, so newer systems draw its
+                // controls in their old style. This states the SDK that has Liquid Glass; the app
+                // still runs on macOS 15.
+                .unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "15.0", "-Xlinker", "26.0"])
+            ]
         ),
         .testTarget(
             name: "SweepitCoreTests",

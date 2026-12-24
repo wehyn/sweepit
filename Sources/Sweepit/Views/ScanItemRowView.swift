@@ -1,210 +1,208 @@
-import AppKit
 import SweepitCore
 import SwiftUI
 
+/// One finding on a Safe, Review or Manual page. The row toggles the selection; the size and
+/// chevron open the item page. Manual rows have no tick box, so the whole row opens the page.
 struct ScanItemRowView: View {
+    /// Lines the divider up with the title.
+    static let dividerInset: CGFloat = 84
+    static let manualDividerInset: CGFloat = 54
+
     let item: ScanItem
     let selectionState: SelectionState
-    let selectedBytes: Int64
-    let isExpanded: Bool
-    let selectedChildIDs: Set<String>
+    /// "3 of 9 selected (…)" while only some children are ticked.
+    let partialText: String?
     let insightNote: ItemInsightNote?
+    let isOpenNow: Bool
     let onToggle: () -> Void
-    let onToggleExpand: () -> Void
-    let onToggleChild: (ScanChildItem) -> Void
-    let onReveal: () -> Void
-    let onRevealChild: (ScanChildItem) -> Void
-
-    @State private var isHovered = false
-
-    private var hasChildren: Bool {
-        !item.children.isEmpty
-    }
-
-    private var checkboxIcon: String {
-        switch selectionState {
-        case .all: "checkmark.square.fill"
-        case .partial: "minus.square.fill"
-        case .none: "square"
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                Button(action: onToggle) {
-                    Image(systemName: checkboxIcon)
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(selectionState == .none ? Color.secondary : SweepitColor.safeButton)
-                }
-                .buttonStyle(.plain)
-
-                ScanItemIconView(
-                    hint: item.iconHint,
-                    bundleIdentifierHint: item.bundleIdentifierHint,
-                    size: 22
-                )
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(item.title)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                        if item.requiresAdmin {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        if hasChildren {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        }
-                        if let insightNote {
-                            ItemInsightNoteView(note: insightNote)
-                        }
-                    }
-                    Text(subtitleLine)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if hasChildren {
-                        onToggleExpand()
-                    } else {
-                        onToggle()
-                    }
-                }
-
-                if isHovered {
-                    Button(action: onReveal) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(SweepitColor.controlFill)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("Reveal in Finder")
-                }
-
-                Text(ByteFormatting.string(from: item.bytes))
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7.5)
-            .background(isHovered ? SweepitColor.cardFill : .clear)
-            .onHover { hovering in
-                isHovered = hovering
-            }
-
-            if hasChildren && isExpanded {
-                VStack(spacing: 0) {
-                    ForEach(Array(item.children.enumerated()), id: \.element.id) { index, child in
-                        if index > 0 {
-                            Divider()
-                                .padding(.leading, 56)
-                        }
-                        ScanChildRowView(
-                            child: child,
-                            isSelected: selectedChildIDs.contains(child.id),
-                            onToggle: { onToggleChild(child) },
-                            onReveal: { onRevealChild(child) }
-                        )
-                    }
-                }
-                .background(Color.primary.opacity(0.025))
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(SweepitColor.hairline)
-                        .frame(height: 0.5)
-                }
-            }
-        }
-    }
-
-    private var subtitleLine: String {
-        if hasChildren && selectionState == .partial {
-            let pickedCount = item.children.count { selectedChildIDs.contains($0.id) }
-            return "\(pickedCount) of \(item.children.count) selected (\(ByteFormatting.string(from: selectedBytes)))"
-        }
-        return item.subtitle
-    }
-}
-
-struct ScanChildRowView: View {
-    let child: ScanChildItem
-    let isSelected: Bool
-    let onToggle: () -> Void
+    let onOpen: () -> Void
     let onReveal: () -> Void
 
     @State private var isHovered = false
+
+    private var isManual: Bool { item.risk == .manual }
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(action: onToggle) {
-                Image(systemName: isSelected ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? SweepitColor.safeButton : .secondary)
+            if isManual {
+                Button(action: onOpen) { summary }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows details")
+            } else {
+                HStack(spacing: 12) {
+                    TickBox(title: item.title, state: selectionState, action: onToggle)
+                    summary
+                        .accessibilityElement(children: .combine)
+                        .onTapGesture(perform: onToggle)
+                }
+                .disabled(!item.isSelectable)
+            }
+            if isHovered && item.canRevealInFinder {
+                RevealButton(title: item.title, action: onReveal)
+            }
+            Button(action: onOpen) {
+                HStack(spacing: 10) {
+                    RowValue(text: item.sizeText)
+                    RowChevron()
+                }
+                .frame(minHeight: SweepitTokens.rowMinHeight)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Details for \(item.title), \(item.sizeText)")
+            .help("Show details")
+        }
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .rowHover()
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("Show Details", action: onOpen)
+            if item.canRevealInFinder {
+                Button("Reveal in Finder", action: onReveal)
+            }
+        }
+    }
 
+    private var summary: some View {
+        HStack(spacing: 12) {
+            ScanItemIconView(hint: item.iconHint, bundleIdentifierHint: item.bundleIdentifierHint, size: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(item.title)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                    if item.requiresAdmin {
+                        Image(systemName: "lock.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(SweepitColor.muted)
+                            .accessibilityLabel("Needs your password")
+                            .help("macOS asks for your password to remove this")
+                    }
+                }
+                Text(partialText ?? item.subtitle)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(SweepitColor.muted)
+                    .lineLimit(1)
+                if isOpenNow {
+                    OpenNowNote()
+                }
+                if let insightNote {
+                    ItemInsightNoteView(note: insightNote)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 9)
+        .frame(minHeight: SweepitTokens.rowMinHeight)
+        .contentShape(Rectangle())
+    }
+}
+
+/// One file or folder inside an item, listed on the item page.
+struct ScanChildRowView: View {
+    static let dividerInset: CGFloat = 78
+    static let manualDividerInset: CGFloat = 48
+
+    let child: ScanChildItem
+    /// `nil` for Manual items, which can't be selected.
+    let isSelected: Bool?
+    let isOpenNow: Bool
+    let onToggle: () -> Void
+    let onReveal: () -> Void
+
+    @State private var isHovered = false
+
+    private var title: String { ScanIconProvider.displayTitle(for: child) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let isSelected {
+                TickBox(title: title, state: isSelected ? .all : .none, action: onToggle)
+                    .padding(.trailing, 4)
+            }
+            summary.accessibilityElement(children: .combine)
+            if isHovered {
+                RevealButton(title: title, action: onReveal)
+            }
+            RowValue(text: ByteFormatting.string(from: child.bytes))
+        }
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .contentShape(Rectangle())
+        // The whole row works as the tick box's label.
+        .onTapGesture { if isSelected != nil { onToggle() } }
+        .rowHover()
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("Reveal in Finder", action: onReveal)
+        }
+    }
+
+    private var summary: some View {
+        HStack(spacing: 12) {
             Image(nsImage: ScanIconProvider.image(for: child))
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 17, height: 17)
-
-            VStack(alignment: .leading, spacing: 0.5) {
-                Text(ScanIconProvider.displayTitle(for: child))
-                    .font(.system(size: 12))
+                .frame(width: 22, height: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let subtitle = ScanIconProvider.subtitle(for: child) {
                     Text(subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(SweepitColor.muted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                if isOpenNow {
+                    OpenNowNote()
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onToggle)
-
-            if isHovered {
-                Button(action: onReveal) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 20)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(SweepitColor.controlFill)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Reveal \(child.title) in Finder")
-            }
-
-            Text(ByteFormatting.string(from: child.bytes))
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
         }
-        .padding(.leading, 32)
-        .padding(.trailing, 11)
-        .padding(.vertical, 5.5)
-        .background(isHovered ? SweepitColor.cardFill : .clear)
-        .onHover { hovering in
-            isHovered = hovering
+        .padding(.vertical, 7)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Shown when the owning app is running, because the clean skips its files.
+struct OpenNowNote: View {
+    var body: some View {
+        Text("Open now, so it will be skipped")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(SweepitColor.warningText)
+            .lineLimit(1)
+    }
+}
+
+/// Folder button that shows a file or folder in Finder.
+struct RevealButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "folder")
         }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Reveal \(title) in Finder")
+        .help("Reveal in Finder")
+    }
+}
+
+extension ScanItem {
+    /// Items macOS manages, such as snapshots, have no measured size, so "0 bytes" would be wrong.
+    var sizeText: String {
+        bytes > 0 ? ByteFormatting.string(from: bytes) : "macOS"
+    }
+
+    var canRevealInFinder: Bool {
+        guard let first = targetPaths.first else { return false }
+        return !first.isEmpty && first != "/"
     }
 }

@@ -317,7 +317,7 @@ public struct KnownCleanupProbe: StorageProbe {
         return [ScanItem(
             id: id,
             title: text.title,
-            subtitle: "\(text.note) · click to inspect",
+            subtitle: "\(text.note)",
             risk: text.risk,
             category: text.category,
             bytes: children.reduce(0) { $0 + $1.bytes },

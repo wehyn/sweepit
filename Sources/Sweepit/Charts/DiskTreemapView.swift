@@ -1,8 +1,8 @@
 import SweepitCore
 import SwiftUI
 
-/// Squarified treemap of one folder level. Safe matches are emerald, Review matches amber,
-/// everything else neutral grey with slight opacity steps so neighbours stay distinct.
+/// Squarified treemap of one folder level. Safe matches are green, Review matches amber,
+/// everything else is neutral. Tiles are flat; the gaps alone keep neighbours apart.
 struct DiskTreemapView: View {
     let nodes: [DiskTreeNode]
     let parentPath: String
@@ -23,18 +23,18 @@ struct DiskTreemapView: View {
             let bounds = TreemapRect(x: 0, y: 0, width: geo.size.width, height: geo.size.height)
             let tiles = Self.layout.layout(nodes: nodes, in: bounds, parentPath: parentPath)
             ZStack(alignment: .topLeading) {
-                ForEach(Array(tiles.enumerated()), id: \.element.id) { rank, tile in
-                    tileView(tile, rank: rank)
+                ForEach(tiles) { tile in
+                    tileView(tile)
                 }
             }
         }
     }
 
-    private func tileView(_ tile: TreemapTile, rank: Int) -> some View {
+    private func tileView(_ tile: TreemapTile) -> some View {
         let node = tile.node
-        let gap: CGFloat = 1.5
-        let width = max(0, tile.rect.width - gap * 2)
-        let height = max(0, tile.rect.height - gap * 2)
+        let gap: CGFloat = 2
+        let width = max(0, tile.rect.width - gap)
+        let height = max(0, tile.rect.height - gap)
         let reclaim = match(node)
         let isQueued = reclaim != nil && isQueuedForClean(node)
 
@@ -42,7 +42,6 @@ struct DiskTreemapView: View {
         return TreemapTileCell(
             node: node,
             reclaim: reclaim,
-            rank: rank,
             size: CGSize(width: width, height: height),
             isSelected: selectedNodeID == node.id,
             isHovered: hoveredNodeID == node.id,
@@ -63,100 +62,114 @@ struct DiskTreemapView: View {
                 Button("Open") { onDrill(node) }
             }
             if node.kind != .otherGroup {
-                Button("Reveal in Finder") { onReveal(node) }
+                Button("Show in Finder") { onReveal(node) }
             }
             if reclaim != nil {
                 Divider()
                 Button(isQueued ? "Remove from Clean" : "Add to Clean") { onToggleClean(node) }
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel(for: node, reclaim: reclaim, isQueued: isQueued))
+        .accessibilityAddTraits(selectedNodeID == node.id ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { onSelect(node) }
+        .accessibilityActions {
+            if node.isDrillable {
+                Button("Open") { onDrill(node) }
+            }
+            if node.kind != .otherGroup {
+                Button("Show in Finder") { onReveal(node) }
+            }
+            if reclaim != nil {
+                Button(isQueued ? "Remove from Clean" : "Add to Clean") { onToggleClean(node) }
+            }
+        }
         .position(x: tile.rect.x + tile.rect.width / 2, y: tile.rect.y + tile.rect.height / 2)
+    }
+
+    private func accessibilityLabel(for node: DiskTreeNode, reclaim: DiskReclaimMatch?, isQueued: Bool) -> String {
+        var parts = [node.name, ByteFormatting.adaptive(from: node.bytes)]
+        if let reclaim { parts.append(reclaim.risk.shortTitle) }
+        if isQueued { parts.append("In Clean") }
+        return parts.joined(separator: ", ")
     }
 }
 
 private struct TreemapTileCell: View {
     let node: DiskTreeNode
     let reclaim: DiskReclaimMatch?
-    let rank: Int
     let size: CGSize
     let isSelected: Bool
     let isHovered: Bool
     let isQueued: Bool
 
-    private static let neutralOpacities: [Double] = [0.22, 0.16, 0.13, 0.19, 0.11, 0.15]
-
     private var cornerRadius: CGFloat {
-        min(5, min(size.width, size.height) * 0.2)
+        min(6, min(size.width, size.height) * 0.2)
     }
 
-    private var fill: Color {
-        if let reclaim {
-            let base = reclaim.risk == .safe ? SweepitColor.safe : SweepitColor.review
-            return base.opacity(isHovered ? 0.95 : (isSelected ? 0.9 : 0.78))
-        }
-        let base = node.kind == .otherGroup
-            ? 0.07
-            : Self.neutralOpacities[rank % Self.neutralOpacities.count]
-        return Color.primary.opacity(base + (isHovered ? 0.08 : (isSelected ? 0.06 : 0)))
+    private var neutralOpacity: Double {
+        if isSelected { return 0.36 }
+        if isHovered { return 0.24 }
+        return node.kind == .otherGroup ? 0.08 : 0.15
     }
 
-    private var border: Color {
-        if isSelected { return reclaim == nil ? Color.primary.opacity(0.7) : .white.opacity(0.95) }
-        if isHovered { return reclaim == nil ? Color.primary.opacity(0.4) : .white.opacity(0.65) }
-        return reclaim == nil ? Color.primary.opacity(0.1) : .white.opacity(0.18)
-    }
-
+    /// Black reads better than white on both the green and the amber, in light and dark.
     private var textColor: Color {
-        reclaim == nil ? .primary : .white
+        reclaim == nil ? .primary : .black
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        ZStack(alignment: .topLeading) {
-            shape.fill(fill)
-            label
-            shape.strokeBorder(
-                border,
-                style: StrokeStyle(
-                    lineWidth: isSelected ? 1.5 : (isHovered ? 1 : 0.5),
-                    dash: node.kind == .otherGroup && !isSelected ? [3, 2] : []
-                )
-            )
-        }
-        .clipShape(shape)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(reclaim?.risk.tint ?? Color.primary.opacity(neutralOpacity))
+            .overlay {
+                // Coloured tiles get lighter, which keeps their black label readable.
+                if reclaim != nil && (isSelected || isHovered) {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.white.opacity(isSelected ? 0.45 : 0.2))
+                }
+            }
+            .overlay(alignment: .topLeading) { label }
+            .trueColors()
     }
 
+    /// Only shown when whole lines fit; long names end in an ellipsis.
     @ViewBuilder
     private var label: some View {
-        if size.width >= 72 && size.height >= 36 {
-            VStack(alignment: .leading, spacing: 1) {
+        if size.width >= 74 && size.height >= 40 {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 3) {
-                    Text(node.name)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(textColor)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
+                    name
                     if isQueued {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white)
+                        Spacer(minLength: 0)
+                        queuedMark
                     }
                 }
                 Text(ByteFormatting.adaptive(from: node.bytes))
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.subheadline)
                     .monospacedDigit()
-                    .foregroundStyle(textColor.opacity(0.75))
+                    .foregroundStyle(textColor.opacity(0.78))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-        } else if size.width >= 42 && size.height >= 18 {
-            Text(node.name)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(textColor)
-                .lineLimit(1)
-                .padding(.horizontal, 4.5)
+            .padding(6)
+        } else if size.width >= 46 && size.height >= 20 {
+            name
+                .padding(.horizontal, 5)
                 .padding(.vertical, 3)
+        } else if isQueued && size.width >= 16 && size.height >= 16 {
+            queuedMark.padding(2)
         }
+    }
+
+    private var name: some View {
+        Text(node.name)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(textColor)
+            .lineLimit(1)
+    }
+
+    private var queuedMark: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(textColor)
     }
 }

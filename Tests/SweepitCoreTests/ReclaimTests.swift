@@ -609,6 +609,156 @@ struct ReclaimEngineTests {
         #expect(summary.failedCount == 3)
         #expect(fm.fileExists(atPath: outsideSecret.path))
     }
+
+    /// A trash handler that moves the entry, then cancels the run, exactly as if the user pressed
+    /// Stop while that entry was being removed.
+    private func cancellingTrashHandler(_ fixture: TempFixture) -> ReclaimEngine.TrashHandler {
+        let moveToTrash = fixture.isolatedTrashHandler()
+        return { url in
+            let destination = try moveToTrash(url)
+            withUnsafeCurrentTask { $0?.cancel() }
+            return destination
+        }
+    }
+
+    @Test("Cancelling mid-run keeps the remaining targets, counts what was removed, and logs the run")
+    func cancellingMidRunSkipsRemainingTargets() async throws {
+        let fixture = try TempFixture()
+        defer { fixture.cleanup() }
+
+        let fm = FileManager.default
+        let first = try fixture.writeHome("Downloads/First.dmg", bytes: 16_384)
+        let second = try fixture.writeHome("Downloads/Second.dmg", bytes: 16_384)
+        let brewFile = try fixture.writeHome("Library/Caches/Homebrew/wget.bottle.tar.gz")
+
+        let installers = ScanItem(
+            id: "downloads-installers",
+            title: "Installers",
+            subtitle: "2 files",
+            risk: .review,
+            category: .downloads,
+            bytes: 32_768,
+            itemCount: 2,
+            targetPaths: [first.path, second.path],
+            children: [first, second].map {
+                ScanChildItem(id: $0.path, title: $0.lastPathComponent, path: $0.path, bytes: 16_384)
+            },
+            iconHint: .installer
+        )
+        let homebrew = ScanItem(
+            id: "homebrew-cache",
+            title: "Homebrew downloads",
+            subtitle: "1 file",
+            risk: .safe,
+            category: .caches,
+            bytes: 8_192,
+            itemCount: 1,
+            targetPaths: [brewFile.deletingLastPathComponent().path],
+            iconHint: .cache
+        )
+
+        let logStore = OperationLogStore(fileURL: fixture.logFile)
+        let engine = ReclaimEngine(
+            environment: fixture.environment(),
+            operationLog: logStore,
+            trashHandler: cancellingTrashHandler(fixture)
+        )
+
+        // A separate task, so the cancellation does not reach the test itself.
+        let summary = await Task { await engine.reclaim(items: [installers, homebrew]) }.value
+
+        // What was removed before the cancel stays removed and is counted.
+        #expect(!fm.fileExists(atPath: first.path))
+        #expect(summary.trashedCount == 1)
+        #expect(summary.outcomes.first?.disposition == .trashed)
+        #expect(summary.totalBytesFreed >= 16_384)
+        #expect(summary.totalBytesFreed == summary.outcomes.first?.bytesFreed)
+
+        // Everything after it is untouched and reported as cancelled.
+        #expect(fm.fileExists(atPath: second.path))
+        #expect(fm.fileExists(atPath: brewFile.path))
+        #expect(summary.outcomes.count == 3)
+        for outcome in summary.outcomes.dropFirst() {
+            #expect(outcome.disposition == .skipped)
+            #expect(outcome.reason == "Cancelled")
+            #expect(outcome.bytesFreed == 0)
+        }
+
+        let logged = try logStore.loadRecent()
+        #expect(logged.count == 1)
+        #expect(logged.first?.id == summary.id)
+        #expect(logged.first?.trashedCount == 1)
+        #expect(logged.first?.outcomes.filter { $0.reason == "Cancelled" }.count == 2)
+    }
+
+    @Test("Cancelling inside a container keeps its remaining entries and counts only the removed one")
+    func cancellingInsideContainerKeepsRemainingEntries() async throws {
+        let fixture = try TempFixture()
+        defer { fixture.cleanup() }
+
+        let fm = FileManager.default
+        let backupRoot = "Library/Application Support/MobileSync/Backup"
+        for device in ["deviceA", "deviceB", "deviceC"] {
+            try fixture.writeHome("\(backupRoot)/\(device)/Manifest.db", bytes: 16_384)
+        }
+        let container = fixture.home.appendingPathComponent(backupRoot).path
+        let backups = ScanItem(
+            id: "ios-backups",
+            title: "iOS backups",
+            subtitle: "3 backups",
+            risk: .review,
+            category: .system,
+            bytes: 49_152,
+            itemCount: 3,
+            targetPaths: [container],
+            iconHint: .backup
+        )
+
+        let logStore = OperationLogStore(fileURL: fixture.logFile)
+        let engine = ReclaimEngine(
+            environment: fixture.environment(),
+            operationLog: logStore,
+            trashHandler: cancellingTrashHandler(fixture)
+        )
+        let summary = await Task { await engine.reclaim(items: [backups]) }.value
+
+        // Directory order is not defined, so check how many are left rather than which.
+        #expect(try fm.contentsOfDirectory(atPath: container).count == 2)
+        #expect(try fm.contentsOfDirectory(atPath: fixture.fakeTrash.path).count == 1)
+        #expect(summary.trashedCount == 1)
+        #expect((16_384..<32_768).contains(summary.totalBytesFreed))
+        #expect(try logStore.loadRecent().first?.totalBytesFreed == summary.totalBytesFreed)
+    }
+
+    @Test("Emptying the Trash in the same run never deletes items that run moved there")
+    func emptiesTrashBeforeMovingItemsIntoIt() async throws {
+        let fixture = try TempFixture()
+        defer { fixture.cleanup() }
+
+        // Bigger than the Trash, so it comes first in the scan's size order.
+        try fixture.writeHome("Downloads/Installer.dmg", bytes: 65_536)
+        try fixture.writeHome(".Trash/old.txt", bytes: 4_096)
+        let trash = fixture.home.appendingPathComponent(".Trash")
+        let environment = fixture.environment()
+        let items = await ScanEngine(probes: BuiltInProbes.all(), environment: environment).scan().items
+            .sorted { $0.bytes > $1.bytes }
+        #expect(items.map(\.id) == ["downloads-installers", "user-trash"])
+
+        let engine = ReclaimEngine(
+            environment: environment,
+            operationLog: nil,
+            trashHandler: { url in
+                let destination = trash.appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.moveItem(at: url, to: destination)
+                return destination
+            }
+        )
+        let summary = await engine.reclaim(items: items)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path) == ["Installer.dmg"])
+        #expect(summary.trashedCount == 1)
+        #expect(summary.deletedCount == 1)
+    }
 }
 
 @Suite("OperationLogStore")

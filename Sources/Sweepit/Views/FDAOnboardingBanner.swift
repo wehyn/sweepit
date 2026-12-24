@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Non-blocking onboarding banner prompting the user to grant Full Disk Access for complete scans.
+/// Non-blocking notice asking for Full Disk Access, without which a scan misses some folders.
 struct FDAOnboardingBanner: View {
     let isBundledApp: Bool
     let onOpenSettings: () -> Void
@@ -8,66 +8,45 @@ struct FDAOnboardingBanner: View {
     let onRecheck: () -> Void
     let onDismiss: () -> Void
 
+    // Same look as `NoticeCard`, which has no room for a row of buttons under the text.
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SweepitColor.review)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(SweepitColor.review.opacity(0.15))
-                    )
+        HStack(alignment: .top, spacing: 12) {
+            TileIcon(systemImage: "lock", color: SweepitColor.review)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Full Disk Access needed for deep scans")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text(isBundledApp
-                         ? "Open System Settings, then click + (or drag Sweepit.app in) to enable access."
-                         : "Run as Sweepit.app, then click + in Full Disk Access to add it.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Sweepit can't see everything")
+                            .font(.headline)
+                        Text(instructions)
+                            .font(.subheadline)
+                            .foregroundStyle(SweepitColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    NoticeDismissButton(help: "Dismiss for now", action: onDismiss)
                 }
 
-                Spacer(minLength: 4)
-
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 7) {
+                    Button("Open Settings", action: onOpenSettings)
+                    if isBundledApp {
+                        Button("Reveal app", action: onRevealApp)
+                            .help("Show Sweepit in Finder, ready to drag into the list")
+                    }
+                    Button("Check again", action: onRecheck)
                 }
-                .buttonStyle(.plain)
-                .help("Dismiss for now")
+                .panelButton(.row)
             }
-
-            HStack(spacing: 7) {
-                Button("Open Settings", action: onOpenSettings)
-                    .buttonStyle(.borderedProminent)
-                    .tint(SweepitColor.review)
-                    .controlSize(.small)
-
-                if isBundledApp {
-                    Button("Reveal app", action: onRevealApp)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-
-                Button("Re-check", action: onRecheck)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
-            .padding(.leading, 30)
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: SweepitTokens.cardRadius, style: .continuous)
-                .fill(SweepitColor.review.opacity(0.09))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SweepitTokens.cardRadius, style: .continuous)
-                .strokeBorder(SweepitColor.review.opacity(0.28), lineWidth: 0.5)
-        )
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .padding(.vertical, 11)
+        .background(SweepitColor.review.opacity(0.15))
+        .sweepitCard(padding: 0)
+    }
+
+    private var instructions: String {
+        isBundledApp
+            ? "Turn on Full Disk Access to scan all folders. In System Settings, click + or drag Sweepit.app in."
+            : "Turn on Full Disk Access to scan all folders. Run Sweepit.app, then click + in System Settings to add it."
     }
 }

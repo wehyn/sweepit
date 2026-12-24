@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Smooth live area + line telemetry chart with dashed reference gridlines and a soft vertical gradient fill.
+/// Smooth live line chart with a flat fill below it and dashed reference gridlines.
 struct CPULineAreaChart: View {
     let samples: [Double]
     let maxCapacity: Int
     let tint: Color
+
+    /// Room on the right for the scale labels and the endpoint dot.
+    private static let scaleWidth: CGFloat = 38
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -20,10 +23,10 @@ struct CPULineAreaChart: View {
                     let y = topInset + plotHeight * (1 - CGFloat(fraction))
                     var gridPath = Path()
                     gridPath.move(to: CGPoint(x: 0, y: y))
-                    gridPath.addLine(to: CGPoint(x: size.width, y: y))
+                    gridPath.addLine(to: CGPoint(x: size.width - Self.scaleWidth, y: y))
                     context.stroke(
                         gridPath,
-                        with: .color(Color.primary.opacity(0.085)),
+                        with: .color(Color.primary.opacity(0.14)),
                         style: StrokeStyle(lineWidth: 0.75, dash: [3, 3])
                     )
                 }
@@ -48,19 +51,7 @@ struct CPULineAreaChart: View {
                 areaPath.addLine(to: CGPoint(x: first.x, y: size.height))
                 areaPath.closeSubpath()
 
-                let gradient = Gradient(stops: [
-                    .init(color: tint.opacity(0.28), location: 0.0),
-                    .init(color: tint.opacity(0.09), location: 0.65),
-                    .init(color: tint.opacity(0.01), location: 1.0)
-                ])
-                context.fill(
-                    areaPath,
-                    with: .linearGradient(
-                        gradient,
-                        startPoint: CGPoint(x: 0, y: topInset),
-                        endPoint: CGPoint(x: 0, y: size.height)
-                    )
-                )
+                context.fill(areaPath, with: .color(tint.opacity(0.16)))
 
                 // Crisp stroked telemetry line.
                 context.stroke(
@@ -74,17 +65,16 @@ struct CPULineAreaChart: View {
                 context.fill(Path(ellipseIn: dotRect), with: .color(tint))
             }
 
-            VStack {
+            VStack(alignment: .trailing) {
                 Text("100%")
                 Spacer()
                 Text("50%")
                 Spacer()
                 Text("0%")
             }
-            .font(.system(size: 8.5, weight: .medium))
+            .font(.subheadline)
             .monospacedDigit()
-            .foregroundStyle(.tertiary)
-            .padding(.trailing, 2)
+            .foregroundStyle(SweepitColor.muted)
             .allowsHitTesting(false)
         }
     }
@@ -95,7 +85,7 @@ struct CPULineAreaChart: View {
         topInset: CGFloat,
         plotHeight: CGFloat
     ) -> [CGPoint] {
-        let usableWidth = max(1, width - 26) // Reserve subtle room on right for scale ticks & dot.
+        let usableWidth = max(1, width - Self.scaleWidth)
         if values.count == 1 {
             let y = yPosition(for: values[0], topInset: topInset, plotHeight: plotHeight)
             return [CGPoint(x: 0, y: y), CGPoint(x: usableWidth, y: y)]

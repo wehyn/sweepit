@@ -67,9 +67,9 @@ public struct AppSupportCachesProbe: StorageProbe {
 
             let subtitle: String
             if children.count == 1 {
-                subtitle = "\(children[0].title) in Application Support · click to inspect"
+                subtitle = "\(children[0].title) in Application Support"
             } else {
-                subtitle = "\(children.count) cache folders in Application Support · click to inspect"
+                subtitle = "\(children.count) cache folders in Application Support"
             }
 
             items.append(
@@ -164,7 +164,7 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
             ScanItem(
                 id: id,
                 title: "App offline caches (Service Worker)",
-                subtitle: "\(appLabel) in Application Support · click to inspect",
+                subtitle: "\(appLabel) in Application Support",
                 risk: .review,
                 category: .caches,
                 bytes: totalBytes,

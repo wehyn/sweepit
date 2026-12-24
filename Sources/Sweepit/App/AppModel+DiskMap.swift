@@ -5,7 +5,7 @@ import SweepitCore
 
 extension AppModel {
     var isShowingDiskMap: Bool {
-        selectedTab == .explore && exploreSubtab == .diskMap
+        page == .diskMap
     }
 
     var currentDiskMapPath: String {
@@ -23,9 +23,7 @@ extension AppModel {
     var canNavigateDiskMapUp: Bool {
         isShowingDiskMap
             && diskMapDrillStack.count > 1
-            && !isShowingSettings
-            && !isShowingOperationLog
-            && !isShowingCleanConfirmation
+            && !isShowingDialog
     }
 
     /// ⌘R: rescans the Disk Map level or the apps inventory when one is shown, otherwise the Clean scan.
@@ -38,7 +36,7 @@ extension AppModel {
             scanAppsInventory()
             return
         }
-        if selectedTab == .live {
+        if page == .macStatus {
             refreshLiveMetricsNow()
         }
         refreshStatus()

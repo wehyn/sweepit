@@ -1,0 +1,157 @@
+import AppKit
+import ServiceManagement
+import SweepitCore
+import SwiftUI
+
+/// All settings on one page, as a standard grouped form.
+struct SettingsPageView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Form {
+            menuBarSection
+            generalSection
+            SettingsInsightsSection(model: model)
+            quitSection
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.never)
+        .preference(key: ToolbarTitleKey.self, value: "Settings")
+    }
+
+    /// `swift run` has no Info.plist, so there is no version to show.
+    private var versionText: String {
+        guard model.isBundledApp,
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else { return "Sweepit" }
+        return "Sweepit \(version)"
+    }
+
+    // MARK: - Menu bar
+
+    private var menuBarSection: some View {
+        Section {
+            Picker("Show in the menu bar", selection: $model.menuBarMetric) {
+                ForEach(MenuBarMetric.allCases) { metric in
+                    Text("\(metric.title) (\(previewValue(for: metric)))").tag(metric)
+                }
+            }
+        }
+    }
+
+    private func previewValue(for metric: MenuBarMetric) -> String {
+        switch metric {
+        case .freeSpace:
+            ByteFormatting.compactMenuBar(from: model.volume.availableBytes)
+        case .reclaimable:
+            model.totalReclaimableBytes > 0
+                ? ByteFormatting.compactMenuBar(from: model.totalReclaimableBytes)
+                : "—"
+        case .cpuLoad:
+            if let cpu = model.liveCPUPercent {
+                "\(Int(cpu.rounded()))%"
+            } else {
+                "—%"
+            }
+        }
+    }
+
+    // MARK: - General
+
+    private var generalSection: some View {
+        Section("General") {
+            loginRow
+            Toggle(isOn: $model.trashReviewItems) {
+                SettingsLabel(title: "Move Review items to the Trash", subtitle: trashSubtitle)
+            }
+            fullDiskAccessRow
+        }
+    }
+
+    @ViewBuilder
+    private var loginRow: some View {
+        Toggle(isOn: Binding(
+            get: { model.launchAtLoginState == .enabled },
+            set: { model.setLaunchAtLogin($0) }
+        )) {
+            SettingsLabel(title: "Open at login", subtitle: loginMessage, isWarning: isLoginWarning)
+        }
+        .disabled(model.launchAtLoginState == .unavailable)
+        if model.launchAtLoginState == .requiresApproval {
+            Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                .help("Open Login Items in System Settings")
+        }
+    }
+
+    private var loginMessage: String? {
+        if let error = model.launchAtLoginError { return error }
+        return switch model.launchAtLoginState {
+        case .requiresApproval: "Allow Sweepit under Login Items in System Settings."
+        case .unavailable: "Available when run as Sweepit.app."
+        case .enabled, .disabled: nil
+        }
+    }
+
+    private var isLoginWarning: Bool {
+        model.launchAtLoginError != nil || model.launchAtLoginState == .requiresApproval
+    }
+
+    /// Project build folders go to the Trash whatever this switch says.
+    private var trashSubtitle: String {
+        model.trashReviewItems
+            ? "You can put them back until you empty the Trash."
+            : "Review items are deleted for good. Only project build folders still go to the Trash."
+    }
+
+    private var fullDiskAccessRow: some View {
+        LabeledContent {
+            HStack {
+                if model.fdaStatus != .granted {
+                    Button("Open…") { model.openFullDiskAccessSettings() }
+                        .help("Open Full Disk Access in System Settings")
+                        .accessibilityLabel("Open Full Disk Access in System Settings")
+                }
+                Button("Check Again") { model.recheckFullDiskAccess() }
+                    .help("Check Full Disk Access again")
+            }
+        } label: {
+            SettingsLabel(title: "Full Disk Access", subtitle: fullDiskAccessMessage, isWarning: model.fdaStatus == .denied)
+        }
+    }
+
+    private var fullDiskAccessMessage: String {
+        switch model.fdaStatus {
+        case .granted: "On"
+        case .denied: "Off. Some folders can't be scanned."
+        case .unknown: "Sweepit can't tell if this is on."
+        }
+    }
+
+    // MARK: - Quit
+
+    private var quitSection: some View {
+        Section {
+            LabeledContent(versionText) {
+                Button("Quit Sweepit") { NSApplication.shared.terminate(nil) }
+                    .disabled(model.isCleaning)
+                    .help("Quit Sweepit (⌘Q)")
+            }
+        }
+    }
+}
+
+/// Title of a settings row with an optional message under it, which wraps rather than being cut off.
+struct SettingsLabel: View {
+    let title: String
+    var subtitle: String?
+    var isWarning = false
+
+    var body: some View {
+        Text(title)
+        if let subtitle {
+            Text(subtitle)
+                .foregroundStyle(isWarning ? AnyShapeStyle(SweepitColor.warningText) : AnyShapeStyle(SweepitColor.muted))
+        }
+    }
+}

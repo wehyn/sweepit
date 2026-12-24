@@ -2,7 +2,8 @@ import AppKit
 import SweepitCore
 import SwiftUI
 
-/// Explore → Disk map: breadcrumbs + root switcher, treemap card, and the inspector bar.
+/// Disk map page: title, breadcrumbs and folder picker, the treemap, and details of one block.
+/// The treemap needs a fixed area, so this page fills the panel instead of scrolling.
 struct DiskMapView: View {
     @Bindable var model: AppModel
 
@@ -11,74 +12,117 @@ struct DiskMapView: View {
     private static let applicationsPath = "/Applications"
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            heading
             navigationBar
             treemapCard
             DiskMapInspectorBar(model: model)
         }
+        // Same insets as PanelPageScaffold.
+        .padding(.horizontal, SweepitTokens.outerPadding)
+        .padding(.top, 2)
+        .padding(.bottom, SweepitTokens.outerPadding)
         .onAppear { model.startDiskMapScanIfNeeded() }
+    }
+
+    // MARK: - Heading
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Disk map")
+                .font(.title.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                if isBusy {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(subtitle)
+                    .font(.body)
+                    .monospacedDigit()
+                    .foregroundStyle(SweepitColor.muted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, SweepitTokens.headingInset)
+    }
+
+    private var isBusy: Bool {
+        model.isScanningDiskMap || model.loadingDiskMapPath != nil
+    }
+
+    private var subtitle: String {
+        if isBusy { return progressText }
+        guard let node = model.currentDiskMapNode else { return "See what uses space" }
+        return "\(ByteFormatting.adaptive(from: node.bytes)) in \(DiskMapFormatting.itemCount(node.itemCount))"
+    }
+
+    private var progressText: String {
+        if model.loadingDiskMapPath != nil {
+            return "Scanning folder…"
+        }
+        if let snapshot = model.diskMapSnapshot, !snapshot.isComplete, snapshot.totalEntries > 0 {
+            let size = ByteFormatting.adaptive(from: snapshot.root.bytes)
+            return "Scanning \(snapshot.completedEntries) of \(snapshot.totalEntries) · \(size) so far"
+        }
+        return "Scanning \(Self.displayName(for: model.diskMapRootPath))…"
     }
 
     // MARK: - Navigation bar
 
     private var navigationBar: some View {
-        HStack(spacing: 6) {
-            if model.diskMapDrillStack.count > 1 {
-                Button {
-                    model.navigateDiskMapUp()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(SweepitColor.controlFill))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Up one folder (Esc or ←)")
-            }
+        HStack(spacing: 10) {
             breadcrumbs
             rootMenu
         }
+        .padding(.leading, SweepitTokens.headingInset)
         .frame(height: 26)
     }
 
+    /// Deep paths scroll sideways and always start at the folder being shown.
     private var breadcrumbs: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 3) {
-                    ForEach(Array(model.diskMapDrillStack.enumerated()), id: \.offset) { index, path in
-                        if index > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        let isCurrent = index == model.diskMapDrillStack.count - 1
-                        Button {
-                            model.navigateDiskMap(toBreadcrumbAt: index)
-                        } label: {
-                            Text(Self.displayName(for: path))
-                                .font(.system(size: 11.5, weight: isCurrent ? .semibold : .medium))
-                                .foregroundStyle(isCurrent ? .primary : .secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 3)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(isCurrent ? SweepitColor.controlFill : .clear)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isCurrent)
-                        .id(index)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(Array(model.diskMapDrillStack.enumerated()), id: \.offset) { index, path in
+                    if index > 0 {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(SweepitColor.muted)
+                            .accessibilityHidden(true)
                     }
+                    breadcrumb(at: index, path: path)
                 }
-                .padding(.horizontal, 2)
             }
-            .onChange(of: model.diskMapDrillStack.count) { _, count in
-                proxy.scrollTo(count - 1, anchor: .trailing)
-            }
+            .frame(maxHeight: .infinity)
         }
+        .defaultScrollAnchor(.trailing)
+        .defaultScrollAnchor(.leading, for: .alignment)
+        // A new level starts from its own end, wherever the last one was scrolled to.
+        .id(model.diskMapDrillStack)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func breadcrumb(at index: Int, path: String) -> some View {
+        let levelsUp = model.diskMapDrillStack.count - 1 - index
+        let name = Text(Self.displayName(for: path))
+        if levelsUp == 0 {
+            name
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 170)
+        } else {
+            Button {
+                model.navigateDiskMap(toBreadcrumbAt: index)
+            } label: {
+                name
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 110)
+            }
+            .buttonStyle(.link)
+            .help(levelsUp == 1 ? "Up one folder (Esc or ←)" : DiskMapFormatting.abbreviatedPath(path))
+        }
     }
 
     private var rootMenu: some View {
@@ -92,17 +136,11 @@ struct DiskMapView: View {
                 Task { @MainActor in chooseRootFolder() }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "folder")
-                    .font(.system(size: 10.5, weight: .medium))
-                Text(Self.displayName(for: model.diskMapRootPath))
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: 90)
-                    .fixedSize()
-            }
+            Text("Change Folder")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .panelButton(.row)
         .fixedSize()
         .help("Choose which folder to map")
     }
@@ -136,8 +174,8 @@ struct DiskMapView: View {
     // MARK: - Treemap card
 
     private var treemapCard: some View {
-        VStack(spacing: 7) {
-            header
+        VStack(spacing: 8) {
+            cardHeader
             Group {
                 if let node = model.currentDiskMapNode, node.children.contains(where: { $0.bytes > 0 }) {
                     DiskTreemapView(
@@ -154,106 +192,61 @@ struct DiskMapView: View {
                         onToggleClean: { model.toggleDiskNodeInClean($0) }
                     )
                 } else if model.isLoadingCurrentDiskMapLevel {
-                    placeholder(
-                        systemImage: nil,
+                    PanelMessage(
                         title: "Mapping \(Self.displayName(for: model.currentDiskMapPath))…",
-                        detail: "Sizing by allocated disk blocks, without following symlinks."
+                        message: "Counts the space files really use on disk. Links are not followed."
                     )
                 } else {
-                    placeholder(
+                    PanelMessage(
                         systemImage: "folder",
+                        color: SweepitColor.diskMap,
                         title: "Nothing to map here",
-                        detail: "This folder is empty or Sweepit can't read it."
+                        message: "This folder is empty or Sweepit can't read it."
                     )
                 }
             }
+            .id(model.currentDiskMapPath)
+            .transition(.card)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .smoothly(model.currentDiskMapPath)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sweepitCard(padding: 8)
+        .sweepitCard(padding: 10)
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            if model.isScanningDiskMap || model.loadingDiskMapPath != nil {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(progressText)
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else if let node = model.currentDiskMapNode {
-                Text(ByteFormatting.adaptive(from: node.bytes))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .monospacedDigit()
-                Text("· \(DiskMapFormatting.itemCount(node.itemCount))")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if let errors = model.diskMapSnapshot?.permissionErrorCount, errors > 0 {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
-                        .help("\(errors) unreadable item\(errors == 1 ? "" : "s") skipped. Full Disk Access gives a complete map.")
-                }
-            }
-            Spacer(minLength: 4)
-            legend
-        }
-        .padding(.horizontal, 2)
-    }
-
-    private var progressText: String {
-        if model.loadingDiskMapPath != nil {
-            return "Scanning folder…"
-        }
-        if let snapshot = model.diskMapSnapshot, !snapshot.isComplete, snapshot.totalEntries > 0 {
-            let size = ByteFormatting.adaptive(from: snapshot.root.bytes)
-            return "Scanning \(snapshot.completedEntries)/\(snapshot.totalEntries) · \(size)"
-        }
-        return "Scanning \(Self.displayName(for: model.diskMapRootPath))…"
-    }
-
-    private var legend: some View {
-        HStack(spacing: 7) {
-            legendDot(SweepitColor.kept, "Kept")
+    private var cardHeader: some View {
+        HStack(spacing: 12) {
             legendDot(SweepitColor.safe, "Safe")
             legendDot(SweepitColor.review, "Review")
+            legendDot(SweepitColor.kept, "Kept")
+            Spacer(minLength: 4)
+            permissionNote
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(Capsule().fill(SweepitColor.controlFill))
+        .padding(.horizontal, 4)
     }
 
     private func legendDot(_ color: Color, _ label: String) -> some View {
-        HStack(spacing: 3.5) {
-            Circle().fill(color).frame(width: 5.5, height: 5.5)
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7).trueColors()
             Text(label)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.subheadline)
+                .foregroundStyle(SweepitColor.muted)
         }
     }
 
-    private func placeholder(systemImage: String?, title: String, detail: String) -> some View {
-        VStack(spacing: 7) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(.secondary)
-            } else {
-                ProgressView().controlSize(.small)
+    @ViewBuilder
+    private var permissionNote: some View {
+        if !isBusy, let errors = model.diskMapSnapshot?.permissionErrorCount, errors > 0 {
+            HStack(spacing: 4) {
+                Image(systemName: "lock.fill")
+                    .accessibilityHidden(true)
+                Text("\(errors.formatted(.number)) unreadable")
             }
-            Text(title)
-                .font(.system(size: 12.5, weight: .semibold))
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 260)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(SweepitColor.warningText)
+            .lineLimit(1)
+            .help("\(errors) unreadable item\(errors == 1 ? "" : "s") skipped. Full Disk Access gives a complete map.")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     static func displayName(for path: String) -> String {

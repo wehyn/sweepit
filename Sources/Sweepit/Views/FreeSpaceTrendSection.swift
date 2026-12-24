@@ -1,34 +1,33 @@
 import SweepitCore
 import SwiftUI
 
-/// Expanded body of the storage card's "30d trend" toggle.
+/// Card with the 30-day free-space line and a one-line summary.
 struct FreeSpaceTrendSection: View {
     let trend: FreeSpaceTrend
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if trend.canDrawLine {
-                FreeSpaceTrendChart(trend: trend, tint: SweepitColor.safe)
-                    .frame(height: 88)
-            }
-
-            HStack(spacing: 6) {
-                Image(systemName: summaryIcon)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(SweepitColor.safe)
-                Text(trend.summary)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .monospacedDigit()
-                Spacer(minLength: 4)
-                if !trend.canDrawLine {
-                    Text("Free space is recorded after each scan")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                TileIcon(systemImage: summaryIcon, color: SweepitColor.activity)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(trend.summary)
+                        .font(.body.weight(.medium))
+                        .monospacedDigit()
+                    Text(trend.canDrawLine ? "Free space over the last 30 days" : "Free space is recorded after each scan")
+                        .font(.subheadline)
+                        .foregroundStyle(SweepitColor.muted)
                 }
+                .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+
+            if trend.canDrawLine {
+                FreeSpaceTrendChart(trend: trend, tint: SweepitColor.activity)
+                    .frame(height: 112)
             }
         }
-        .padding(.top, 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sweepitCard()
     }
 
     private var summaryIcon: String {
