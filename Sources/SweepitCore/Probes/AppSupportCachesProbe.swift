@@ -179,11 +179,47 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
     }
 }
 
-/// Informational Manual-tier probe that surfaces large app-managed virtual machine images
-/// (such as Claude Desktop's `vm_bundles`) without ever offering to remove them.
+/// Informational Manual-tier rows for large app-owned data that Sweepit never offers to remove.
 public struct LargeManagedDataProbe: StorageProbe {
     public static let itemID = "claude-vm-bundles"
     public static let defaultMinimumBytes: Int64 = 100_000_000
+
+    private struct Entry {
+        let id: String
+        let relativePath: String
+        let title: String
+        let note: String
+        var bundleID: String?
+    }
+
+    private static let entries: [Entry] = [
+        Entry(
+            id: itemID,
+            relativePath: "Library/Application Support/Claude/vm_bundles",
+            title: "Claude VM images",
+            note: "Managed by Claude app",
+            bundleID: "com.anthropic.claudefordesktop"
+        ),
+        Entry(
+            id: "claude-code-history",
+            relativePath: ".claude/projects",
+            title: "Claude Code chat history",
+            note: "Your past sessions"
+        ),
+        Entry(
+            id: "prismlauncher-data",
+            relativePath: "Library/Application Support/PrismLauncher",
+            title: "PrismLauncher game files",
+            note: "Includes your worlds"
+        ),
+        Entry(
+            id: "tinycast-images",
+            relativePath: "Library/Application Support/com.abueammar.tinycast/images",
+            title: "Tinycast images",
+            note: "Managed by Tinycast",
+            bundleID: "com.abueammar.tinycast"
+        )
+    ]
 
     public let id = LargeManagedDataProbe.itemID
     public let minimumBytes: Int64
@@ -194,28 +230,22 @@ public struct LargeManagedDataProbe: StorageProbe {
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         let home = PathValidator.normalize(environment.homeDirectory)
-        let path = PathValidator.normalize(environment.homePath("Library/Application Support/Claude/vm_bundles"))
-
-        // Never follow symlinks when inspecting managed directories.
-        guard AppSupportCacheRules.verifyRealDirectoryChain(path, below: home) != nil else {
-            return []
-        }
-
-        let summary = try walker.measure(at: path)
         let threshold = environment.minimumReportedBytes < 1_000_000
             ? environment.minimumReportedBytes
             : max(minimumBytes, environment.minimumReportedBytes)
 
-        guard summary.allocatedBytes >= threshold else {
-            return []
-        }
+        return try Self.entries.compactMap { entry in
+            try Task.checkCancellation()
+            let path = PathValidator.normalize(environment.homePath(entry.relativePath))
+            // Never follow symlinks when inspecting managed directories.
+            guard AppSupportCacheRules.verifyRealDirectoryChain(path, below: home) != nil else { return nil }
 
-        let identity = AppSupportAppResolver(environment: environment).resolve(folderName: "Claude")
-        return [
-            ScanItem(
-                id: id,
-                title: "Claude VM images",
-                subtitle: "Managed by Claude app · not removed by Sweepit",
+            let summary = try walker.measure(at: path)
+            guard summary.allocatedBytes >= threshold else { return nil }
+            return ScanItem(
+                id: entry.id,
+                title: entry.title,
+                subtitle: "\(entry.note) · not removed by Sweepit",
                 risk: .manual,
                 category: .system,
                 bytes: summary.allocatedBytes,
@@ -224,8 +254,8 @@ public struct LargeManagedDataProbe: StorageProbe {
                 iconHint: .folder,
                 lastModified: summary.mostRecentModificationDate,
                 permissionErrorCount: summary.permissionErrorCount,
-                bundleIdentifierHint: identity.bundleID
+                bundleIdentifierHint: entry.bundleID
             )
-        ]
+        }
     }
 }

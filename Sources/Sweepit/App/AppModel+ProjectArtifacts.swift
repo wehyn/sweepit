@@ -45,6 +45,15 @@ extension AppModel {
             changed = true
         }
 
+        let known = items.filter { KnownCleanupKind(rawValue: $0.id) != nil }
+        if !known.isEmpty {
+            validator = validator.addingKnownCleanupTargets(
+                known.flatMap { $0.children.map(\.path) },
+                kinds: Set(known.compactMap { KnownCleanupKind(rawValue: $0.id) })
+            )
+            changed = true
+        }
+
         return changed ? reclaimEngine.replacingPathValidator(validator) : reclaimEngine
     }
 

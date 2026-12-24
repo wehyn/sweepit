@@ -150,9 +150,7 @@ struct CleanTabView: View {
             "info.circle.fill"
         }
 
-        let headline = summary.totalBytesFreed > 0
-            ? "Freed \(ByteFormatting.string(from: summary.totalBytesFreed))"
-            : "Clean complete"
+        let headline = summary.freedSummary ?? "Clean complete"
 
         var parts: [String] = []
         if summary.deletedCount > 0 {

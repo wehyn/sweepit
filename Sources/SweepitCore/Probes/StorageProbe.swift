@@ -6,6 +6,8 @@ public struct ProbeEnvironment: Sendable {
     public let systemRoot: String
     public let now: Date
     public let minimumReportedBytes: Int64
+    /// macOS's per-user cache folder under `/var/folders`. `nil` skips it.
+    public let userCacheDirectory: String?
     public let localSnapshotLister: @Sendable () -> [String]
 
     public init(
@@ -13,17 +15,29 @@ public struct ProbeEnvironment: Sendable {
         systemRoot: String = "/",
         now: Date = Date(),
         minimumReportedBytes: Int64 = 1_000_000,
+        userCacheDirectory: String? = nil,
         localSnapshotLister: @escaping @Sendable () -> [String] = ProbeEnvironment.defaultLocalSnapshotLister
     ) {
         self.homeDirectory = (homeDirectory as NSString).standardizingPath
         self.systemRoot = (systemRoot as NSString).standardizingPath
         self.now = now
         self.minimumReportedBytes = max(1, minimumReportedBytes)
+        self.userCacheDirectory = userCacheDirectory
         self.localSnapshotLister = localSnapshotLister
     }
 
     public static func live() -> ProbeEnvironment {
-        ProbeEnvironment(homeDirectory: NSHomeDirectory(), systemRoot: "/")
+        ProbeEnvironment(
+            homeDirectory: NSHomeDirectory(),
+            systemRoot: "/",
+            userCacheDirectory: darwinUserCacheDirectory()
+        )
+    }
+
+    private static func darwinUserCacheDirectory() -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count) > 0 else { return nil }
+        return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
     public func homePath(_ relative: String) -> String {

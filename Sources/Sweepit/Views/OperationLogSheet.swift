@@ -80,7 +80,7 @@ struct OperationLogSheet: View {
             return "Every clean run is recorded locally on your Mac."
         }
         let runLabel = count == 1 ? "1 run" : "\(count) runs"
-        return "\(runLabel) · \(ByteFormatting.string(from: totalLoggedFreedBytes)) freed total"
+        return "\(runLabel) · \(ByteFormatting.string(from: totalLoggedFreedBytes)) removed in total"
     }
 
     private var emptyStateView: some View {
@@ -121,9 +121,7 @@ struct OperationLogSheet: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(run.totalBytesFreed > 0
-                                 ? "Freed \(ByteFormatting.string(from: run.totalBytesFreed))"
-                                 : "0 B freed")
+                            Text(run.freedSummary ?? "0 B freed")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .monospacedDigit()
                             Text("· \(run.startedAt.formatted(date: .abbreviated, time: .shortened))")

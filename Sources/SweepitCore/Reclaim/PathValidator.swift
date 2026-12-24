@@ -189,6 +189,30 @@ public struct PathValidator: Sendable {
         )
     }
 
+    /// This validator plus one exact scope per path that `KnownCleanupRules` still returns for `kinds`
+    /// right now. Anything else in `paths` stays out of scope.
+    public func addingKnownCleanupTargets(_ paths: [String], kinds: Set<KnownCleanupKind>) -> PathValidator {
+        let requested = Set(paths)
+        let scopes = kinds
+            .flatMap { KnownCleanupRules.targets(for: $0, environment: environment) }
+            .filter { requested.contains($0.path) }
+            .map {
+                AllowedScope(
+                    rootPath: $0.path,
+                    allowSelfAsContainer: true,
+                    preserveContainerOnClear: $0.clearsInPlace,
+                    maxDepthFromRoot: $0.clearsInPlace ? 1 : 0
+                )
+            }
+        return PathValidator(
+            environment: environment,
+            allowedScopes: scopes + allowedScopes,
+            selfBundlePath: selfBundlePath,
+            permitsAppOwnedLocations: permitsAppOwnedLocations,
+            projectArtifactPaths: projectArtifactPaths
+        )
+    }
+
     /// A validator for one app operation (cache clear or uninstall). Its only scopes are the exact
     /// `targets` that `AppOwnedLocation.classify` recognises: an `.app` directly in an Applications
     /// folder, or a bundle-ID-named entry directly in one of the app-owned Library folders. Every
@@ -320,7 +344,7 @@ public struct PathValidator: Sendable {
                 preserveContainerOnClear: true
             ),
             AllowedScope(
-                rootPath: environment.homePath(".npm"),
+                rootPath: environment.homePath(".npm/_cacache"),
                 allowSelfAsContainer: true,
                 preserveContainerOnClear: true
             ),
@@ -529,7 +553,7 @@ public struct PathValidator: Sendable {
     }
 
     private func isProtected(_ path: String, matchedScope: AllowedScope?) -> Bool {
-        if protectedExactPaths.contains(path) {
+        if protectedExactPaths.contains(path) || UserCacheRules.isRefused(path, environment: environment) {
             return true
         }
         if let selfBundlePath, path == selfBundlePath || path.hasPrefix(selfBundlePath + "/") {
@@ -602,6 +626,10 @@ public struct PathValidator: Sendable {
         let sysRoot = Self.normalize(environment.systemRoot)
         if sysRoot != "/", (targetPath == sysRoot || targetPath.hasPrefix(sysRoot + "/")) {
             return sysRoot
+        }
+        // `/var` is itself a symlink, so the walk starts at the per-user cache folder.
+        if let userCache = environment.userCacheDirectory.map(Self.normalize), targetPath.hasPrefix(userCache + "/") {
+            return userCache
         }
         if scopeRoot.hasPrefix("/") {
             return "/"

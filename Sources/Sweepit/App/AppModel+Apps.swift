@@ -178,7 +178,7 @@ extension AppModel {
         let validator = AppActionPlanner.validator(for: item, environment: reclaimEngine.environment)
         let engine = reclaimEngine.replacingPathValidator(validator)
         let expectedKinds = AppActionPlanner.expectedKinds(for: item, app: pending.app)
-        let options = ReclaimOptions(trashReviewItems: true, skipRunningApps: true)
+        let options = ReclaimOptions(trashReviewItems: true, skipRunningApps: true, skipPathsInUse: false)
 
         apps.actionTask = Task { [weak self] in
             let summary = await engine.reclaim(

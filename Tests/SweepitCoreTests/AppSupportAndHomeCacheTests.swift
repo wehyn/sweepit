@@ -142,13 +142,13 @@ struct AppSupportCacheProbeTests {
         )
         // Depth 4 below TopLevelApp (Steam-style)
         try fixture.writeHome(
-            "Library/Application Support/Steam/config/htmlcache/Default/Cache/steam.bin",
+            "Library/Application Support/Steam/config/htmlcache/Default/Cache/Cache_Data/steam.bin",
             bytes: 16_384
         )
         // Installed Electron app matched via /Applications Info.plist
         try fixture.writeHome("Library/Application Support/Grok Bot/GPUCache/gpu.bin", bytes: 12_288)
         // Direct bundle-ID folder
-        try fixture.writeHome("Library/Application Support/net.imput.helium/Cache/blob.bin", bytes: 12_288)
+        try fixture.writeHome("Library/Application Support/net.imput.helium/Cache/Cache_Data/blob.bin", bytes: 12_288)
 
         let env = fixture.environment()
         let items = try await AppSupportCachesProbe().run(walker: DirectoryWalker(), environment: env)
@@ -249,8 +249,8 @@ struct AppSupportCacheProbeTests {
         try fixture.writeHome("Library/Application Support/Notion/.hidden/Cache/h.bin", bytes: 16_384)
 
         // Depth boundary: depth 6 allowed, depth 7 refused
-        try fixture.writeHome("Library/Application Support/DepthApp/a/b/c/d/e/Cache/ok.bin", bytes: 8_192)
-        try fixture.writeHome("Library/Application Support/TooDeepApp/a/b/c/d/e/f/Cache/no.bin", bytes: 8_192)
+        try fixture.writeHome("Library/Application Support/DepthApp/a/b/c/d/e/Cache/Cache_Data/ok.bin", bytes: 8_192)
+        try fixture.writeHome("Library/Application Support/TooDeepApp/a/b/c/d/e/f/Cache/Cache_Data/no.bin", bytes: 8_192)
 
         // Symlinked app folder & symlinked Cache folder
         try fixture.writeOutside("linked-app/Cache/secret.bin", bytes: 32_768)

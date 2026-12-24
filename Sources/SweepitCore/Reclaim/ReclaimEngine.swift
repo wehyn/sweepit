@@ -33,13 +33,17 @@ public struct ReclaimOptions: Equatable, Sendable {
     public let trashReviewItems: Bool
     /// When `true`, items belonging to currently running applications are skipped cleanly.
     public let skipRunningApps: Bool
+    /// When `true`, targets that a running process was started from are skipped cleanly.
+    public let skipPathsInUse: Bool
 
     public init(
         trashReviewItems: Bool = true,
-        skipRunningApps: Bool = true
+        skipRunningApps: Bool = true,
+        skipPathsInUse: Bool = true
     ) {
         self.trashReviewItems = trashReviewItems
         self.skipRunningApps = skipRunningApps
+        self.skipPathsInUse = skipPathsInUse
     }
 }
 
@@ -48,6 +52,7 @@ public struct ReclaimOptions: Equatable, Sendable {
 public struct ReclaimEngine: Sendable {
     public typealias RunningBundleIDsProvider = @Sendable () -> Set<String>
     public typealias RunningAppNamesProvider = @Sendable () -> Set<String>
+    public typealias CommandLinesProvider = @Sendable () -> [String]
     public typealias TrashHandler = @Sendable (URL) throws -> URL?
     public typealias AdminRemover = @Sendable ([String]) async -> AdminRemovalResult
 
@@ -75,6 +80,7 @@ public struct ReclaimEngine: Sendable {
 
     private let runningBundleIDsProvider: RunningBundleIDsProvider
     private let runningAppNamesProvider: RunningAppNamesProvider
+    private let commandLinesProvider: CommandLinesProvider
     private let trashHandler: TrashHandler
     private let adminRemover: AdminRemover
 
@@ -86,6 +92,7 @@ public struct ReclaimEngine: Sendable {
         operationLog: OperationLogStore? = OperationLogStore(),
         runningBundleIDsProvider: @escaping RunningBundleIDsProvider = { [] },
         runningAppNamesProvider: @escaping RunningAppNamesProvider = { [] },
+        commandLinesProvider: @escaping CommandLinesProvider = { [] },
         trashHandler: @escaping TrashHandler = ReclaimEngine.defaultTrashHandler,
         adminRemover: @escaping AdminRemover = ReclaimEngine.defaultAdminRemover
     ) {
@@ -96,6 +103,7 @@ public struct ReclaimEngine: Sendable {
         self.operationLog = operationLog
         self.runningBundleIDsProvider = runningBundleIDsProvider
         self.runningAppNamesProvider = runningAppNamesProvider
+        self.commandLinesProvider = commandLinesProvider
         self.trashHandler = trashHandler
         self.adminRemover = adminRemover
     }
@@ -111,6 +119,7 @@ public struct ReclaimEngine: Sendable {
             operationLog: operationLog,
             runningBundleIDsProvider: runningBundleIDsProvider,
             runningAppNamesProvider: runningAppNamesProvider,
+            commandLinesProvider: commandLinesProvider,
             trashHandler: trashHandler,
             adminRemover: adminRemover
         )
@@ -126,6 +135,7 @@ public struct ReclaimEngine: Sendable {
         let startedAt = Date()
         let runningBundleIDs = runningBundleIDsProvider()
         let runningAppNames = runningAppNamesProvider()
+        let commandLines = options.skipPathsInUse ? commandLinesProvider() : []
         let workUnits = buildWorkUnits(
             from: items,
             runningBundleIDs: runningBundleIDs,
@@ -191,6 +201,21 @@ public struct ReclaimEngine: Sendable {
                         disposition: .skipped,
                         bytesFreed: 0,
                         reason: "Skipped because \(bundleID) is currently running"
+                    )
+                )
+                continue
+            }
+
+            if PathsInUse.contains(unit.path, commandLines: commandLines) {
+                outcomes.append(
+                    ReclaimTargetOutcome(
+                        itemID: unit.itemID,
+                        itemTitle: unit.itemTitle,
+                        path: unit.path,
+                        risk: unit.risk,
+                        disposition: .skipped,
+                        bytesFreed: 0,
+                        reason: "Skipped because \(PathsInUse.processLabel) is currently running"
                     )
                 )
                 continue
@@ -556,6 +581,9 @@ public struct ReclaimEngine: Sendable {
             return .file
         }
         if itemID == "downloads-installers" && (normalized as NSString).pathExtension.lowercased() == "dmg" {
+            return .file
+        }
+        if itemID.hasPrefix(KnownCleanupKind.oldClaudeCodeVersions.rawValue) {
             return .file
         }
         if itemID == HomeDotCacheProbe.safeItemID || itemID == HomeDotCacheProbe.reviewItemID {
