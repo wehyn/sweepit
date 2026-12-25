@@ -34,15 +34,15 @@ public struct ScanEngine: Sendable {
                 await withTaskGroup(of: (items: [ScanItem], isUnfinished: Bool).self) { group in
                     for probe in probes {
                         group.addTask {
-                            let sawUnreadable = Mutex(false)
+                            let unreadable = Mutex(0)
                             var walker = walker
-                            walker.onUnreadable = { sawUnreadable.withLock { $0 = true } }
+                            walker.onUnreadable = { count in unreadable.withLock { $0 += count } }
                             do {
                                 try Task.checkCancellation()
                                 let items = try await probe.run(walker: walker, environment: environment)
                                 // Items show their own unreadable folders, so only the rest is reported here.
-                                let isShown = items.contains { $0.permissionErrorCount > 0 }
-                                return (items, !isShown && sawUnreadable.withLock { $0 })
+                                let shown = items.reduce(0) { $0 + $1.permissionErrorCount }
+                                return (items, unreadable.withLock { $0 } > shown)
                             } catch {
                                 return ([], true)
                             }

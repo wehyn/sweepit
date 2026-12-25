@@ -329,6 +329,46 @@ struct ReclaimSafetyTests {
         #expect(throws: PathValidationError.self) { try validator.openParentFolder(of: target) }
     }
 
+    @Test("A very deep tree is removed or fails cleanly, but never overflows the stack", arguments: [190, 400])
+    func deepTree(levels: Int) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        // Terminals allow 256 open files, which the tests running at the same time share.
+        var limit = rlimit()
+        getrlimit(RLIMIT_NOFILE, &limit)
+        limit.rlim_cur = max(limit.rlim_cur, min(limit.rlim_max, 10_240))
+        setrlimit(RLIMIT_NOFILE, &limit)
+
+        let path = fixture.home("Library/Caches/vendor/deep")
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        var folder = open(path, O_RDONLY | O_DIRECTORY)
+        for _ in 0..<levels {
+            #expect(mkdirat(folder, "d", 0o755) == 0)
+            let next = openat(folder, "d", O_RDONLY | O_DIRECTORY)
+            close(folder)
+            folder = next
+        }
+        close(folder)
+
+        let validator = PathValidator(environment: fixture.environment)
+        let target = try validator.validate(path)
+        let parent = try validator.openParentFolder(of: target)
+        defer { close(parent) }
+        // Off the main thread, like a real clean, where the stack is smaller.
+        let failure = await Task.detached { () -> (any Error)? in
+            do { try AnchoredRemoval.remove(target, in: parent); return nil } catch { return error }
+        }.value
+        if levels < AnchoredRemoval.maxDepth {
+            #expect(failure == nil)
+            #expect(!fixture.exists(path))
+        } else {
+            guard case .tooDeep = failure as? AnchoredRemoval.Failure else {
+                Issue.record("Expected tooDeep, got \(String(describing: failure))")
+                return
+            }
+        }
+    }
+
     @Test("A target replaced by a link or another type is refused")
     func refusesReplacedTarget() throws {
         let fixture = try Fixture()

@@ -4,14 +4,20 @@ import Foundation
 /// Deletes through open folders instead of paths. Once a folder is open, swapping it (or any folder above it)
 /// for a link cannot send the deletion somewhere else, which leaves no gap after `PathValidator`'s checks.
 enum AnchoredRemoval {
+    /// Each level takes an open file and some stack, and running out of stack would crash the app: a debug build
+    /// does at about 280 levels. Real caches are nowhere near this deep.
+    static let maxDepth = 200
+
     enum Failure: Error, LocalizedError {
         case system(path: String, code: Int32)
         case otherVolume(String)
+        case tooDeep(String)
 
         var errorDescription: String? {
             switch self {
             case .system(let path, let code): "Could not remove \(path): \(String(cString: strerror(code)))"
             case .otherVolume(let path): "Refused because another volume is mounted at this folder: \(path)"
+            case .tooDeep(let path): "Could not remove \(path): too many folders inside each other"
             }
         }
     }
@@ -50,11 +56,11 @@ enum AnchoredRemoval {
                 path: target.path, expected: target.kind, actual: "another type"
             )
         }
-        try remove(name, isFolder: type == S_IFDIR, in: folder, path: target.path, device: parent.st_dev)
+        try remove(name, isFolder: type == S_IFDIR, in: folder, path: target.path, device: parent.st_dev, depth: 0)
     }
 
     private static func remove(
-        _ name: [CChar], isFolder: Bool, in parent: Int32, path: @autoclosure () -> String, device: dev_t
+        _ name: [CChar], isFolder: Bool, in parent: Int32, path: @autoclosure () -> String, device: dev_t, depth: Int
     ) throws {
         guard isFolder else {
             // Something else may delete cache files at the same time.
@@ -65,11 +71,14 @@ enum AnchoredRemoval {
         }
 
         let path = path()
+        guard depth < maxDepth else { throw Failure.tooDeep(path) }
         let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else {
             let code = errno
             // An empty folder can be removed without being readable.
             if code == ENOENT || unlinkat(parent, name, AT_REMOVEDIR) == 0 || errno == ENOENT { return }
+            // The target itself became a link just now. Deeper down something may be deleted already.
+            if depth == 0, code == ELOOP || code == ENOTDIR { throw PathValidationError.symlinkNotAllowed(path) }
             throw Failure.system(path: path, code: code)
         }
         guard let stream = fdopendir(descriptor) else {
@@ -88,7 +97,7 @@ enum AnchoredRemoval {
             try remove(
                 entry.name, isFolder: entry.isFolder, in: descriptor,
                 path: POSIXWalk.childPath(path, entry.name.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }),
-                device: device
+                device: device, depth: depth + 1
             )
         }
         guard unlinkat(parent, name, AT_REMOVEDIR) == 0 || errno == ENOENT else {

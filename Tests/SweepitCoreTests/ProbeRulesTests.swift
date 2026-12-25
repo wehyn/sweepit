@@ -400,7 +400,8 @@ struct HonestScanTests {
 struct PartlyUnreadableTests {
     @Test("A folder that could not be read is reported although the same check found something else", arguments: [
         "Library/Caches/rclone", "Library/Caches/Google", ".cache/locked", "dev", "Documents",
-        "Library/Application Support/Two", "Library/Application Support/Firefox/Profiles", ".nvm/versions/node"
+        "Library/Application Support/Two", "Library/Application Support/Firefox/Profiles", ".nvm/versions/node",
+        ".nvm", ".vscode/extensions", ".cursor/extensions", ".local/share/claude/versions"
     ])
     func reported(folder: String) async throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -408,6 +409,11 @@ struct PartlyUnreadableTests {
             try f.write(readable + "/data")
         }
         try f.write(folder + "/data")
+        // An unreadable folder that an item does show must not hide the other one.
+        let shown = f.env.homePath("Library/Caches/com.example.app/locked")
+        try f.write(at: shown + "/data")
+        #expect(chmod(shown, 0) == 0)
+        defer { chmod(shown, 0o755) }
         let engine = ScanEngine(probes: BuiltInProbes.all(), environment: f.env)
         let before = await engine.scan()
         #expect(before.unfinishedProbes == 0)

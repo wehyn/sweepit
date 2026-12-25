@@ -55,13 +55,13 @@ public enum KnownCleanupRules {
         walker: DirectoryWalker = DirectoryWalker()
     ) -> [KnownCleanupTarget] {
         switch kind {
-        case .editorExtensionDownloads: editorExtensionDownloads(environment)
+        case .editorExtensionDownloads: editorExtensionDownloads(environment, walker)
         case .abandonedEditorInstalls: abandonedEditorInstalls(environment, walker)
-        case .googleUpdaterDownloads: googleUpdaterDownloads(environment)
+        case .googleUpdaterDownloads: googleUpdaterDownloads(environment, walker)
         case .oldClaudeCodeVersions: oldClaudeCodeVersions(environment, walker)
         case .graphicsCaches: graphicsCaches(environment, walker)
         case .staleAppUpdates: staleAppUpdates(environment, appResolver, walker)
-        case .nvmDownloads: nvmDownloads(environment)
+        case .nvmDownloads: nvmDownloads(environment, walker)
         case .browserSiteCaches: browserSiteCaches(environment, walker)
         case .unusedNodeVersions: unusedNodeVersions(environment, walker)
         }
@@ -77,10 +77,10 @@ public enum KnownCleanupRules {
         ("Windsurf", "Windsurf", "com.exafunction.windsurf")
     ]
 
-    private static func editorExtensionDownloads(_ environment: ProbeEnvironment) -> [KnownCleanupTarget] {
+    private static func editorExtensionDownloads(_ environment: ProbeEnvironment, _ walker: DirectoryWalker) -> [KnownCleanupTarget] {
         editors.compactMap { editor in
             let path = environment.homePath("Library/Application Support/\(editor.supportFolder)/CachedExtensionVSIXs")
-            guard isRealDirectory(path, environment) else { return nil }
+            guard isRealDirectory(path, environment, walker) else { return nil }
             return KnownCleanupTarget(
                 path: path, title: editor.name, bundleIDHint: editor.bundleID, clearsInPlace: true
             )
@@ -96,8 +96,9 @@ public enum KnownCleanupRules {
         let cutoff = environment.now.addingTimeInterval(-abandonedInstallAge)
         return roots.flatMap { relative, name, bundleID -> [KnownCleanupTarget] in
             let root = environment.homePath(relative)
+            walker.reportIfUnreadable(root)
             // Without a readable registry there is no way to tell what is in use.
-            guard isRealDirectory(root, environment),
+            guard isRealDirectory(root, environment, walker),
                   let registry = readText(POSIXWalk.childPath(root, "extensions.json"))
             else { return [] }
 
@@ -119,9 +120,9 @@ public enum KnownCleanupRules {
 
     static let googleUpdaterRelativePath = "Library/Application Support/Google/GoogleUpdater"
 
-    private static func googleUpdaterDownloads(_ environment: ProbeEnvironment) -> [KnownCleanupTarget] {
+    private static func googleUpdaterDownloads(_ environment: ProbeEnvironment, _ walker: DirectoryWalker) -> [KnownCleanupTarget] {
         let path = environment.homePath("\(googleUpdaterRelativePath)/crx_cache")
-        guard isRealDirectory(path, environment) else { return [] }
+        guard isRealDirectory(path, environment, walker) else { return [] }
         return [KnownCleanupTarget(path: path, title: "Google Updater", clearsInPlace: true)]
     }
 
@@ -132,7 +133,7 @@ public enum KnownCleanupRules {
         _ walker: DirectoryWalker
     ) -> [KnownCleanupTarget] {
         let root = environment.homePath("Library/Application Support/Caches")
-        guard isRealDirectory(root, environment) else { return [] }
+        guard isRealDirectory(root, environment, walker) else { return [] }
         let folders = entries(of: root, walker).filter { $0.hasSuffix("-updater") && !$0.hasPrefix(".") }
         guard !folders.isEmpty else { return [] }
 
@@ -140,7 +141,7 @@ public enum KnownCleanupRules {
         return folders.compactMap { folder in
             let pending = "\(root)/\(folder)/pending"
             let app = resolver.resolve(folderName: String(folder.dropLast("-updater".count)))
-            guard isRealDirectory(pending, environment),
+            guard isRealDirectory(pending, environment, walker),
                   let bundlePath = app.appBundlePath,
                   let info = AppInventoryScanner.readInfoPlist(bundlePath: bundlePath),
                   let installed = (info["CFBundleShortVersionString"] as? String).flatMap(version),
@@ -160,7 +161,8 @@ public enum KnownCleanupRules {
     /// Claude Code binaries older than the one `~/.local/bin/claude` points at.
     private static func oldClaudeCodeVersions(_ environment: ProbeEnvironment, _ walker: DirectoryWalker) -> [KnownCleanupTarget] {
         let root = environment.homePath(".local/share/claude/versions")
-        guard isRealDirectory(root, environment),
+        walker.reportIfUnreadable(root)
+        guard isRealDirectory(root, environment, walker),
               let realRoot = PathValidator.resolveRealPath(root),
               let current = PathValidator.resolveRealPath(environment.homePath(".local/bin/claude")),
               (current as NSString).deletingLastPathComponent == realRoot,
@@ -206,15 +208,15 @@ public enum KnownCleanupRules {
         let browsers = [("zen", "Zen", "app.zen-browser.zen"), ("Firefox", "Firefox", "org.mozilla.firefox")]
         return browsers.flatMap { folder, name, bundleID -> [KnownCleanupTarget] in
             let profiles = environment.homePath("Library/Application Support/\(folder)/Profiles")
-            guard isRealDirectory(profiles, environment) else { return [] }
+            guard isRealDirectory(profiles, environment, walker) else { return [] }
             return entries(of: profiles, walker).flatMap { profile -> [KnownCleanupTarget] in
                 let storage = "\(profiles)/\(profile)/storage/default"
-                guard isRealDirectory(storage, environment) else { return [] }
+                guard isRealDirectory(storage, environment, walker) else { return [] }
                 return entries(of: storage, walker).compactMap { origin in
                     // Websites only: extension and browser-internal origins stay untouched.
                     guard origin.hasPrefix("https+++") || origin.hasPrefix("http+++") else { return nil }
                     let path = "\(storage)/\(origin)/cache"
-                    guard isRealDirectory(path, environment) else { return nil }
+                    guard isRealDirectory(path, environment, walker) else { return nil }
                     let host = origin.components(separatedBy: "+++")[1].prefix { $0 != "^" }
                     return KnownCleanupTarget(path: path, title: "\(name) · \(host)", bundleIDHint: bundleID)
                 }
@@ -224,9 +226,9 @@ public enum KnownCleanupRules {
 
     // MARK: - nvm
 
-    private static func nvmDownloads(_ environment: ProbeEnvironment) -> [KnownCleanupTarget] {
+    private static func nvmDownloads(_ environment: ProbeEnvironment, _ walker: DirectoryWalker) -> [KnownCleanupTarget] {
         let path = environment.homePath(".nvm/.cache")
-        guard isRealDirectory(path, environment) else { return [] }
+        guard isRealDirectory(path, environment, walker) else { return [] }
         return [KnownCleanupTarget(path: path, title: "nvm downloads", clearsInPlace: true)]
     }
 
@@ -234,7 +236,7 @@ public enum KnownCleanupRules {
     private static func unusedNodeVersions(_ environment: ProbeEnvironment, _ walker: DirectoryWalker) -> [KnownCleanupTarget] {
         let root = environment.homePath(".nvm/versions/node")
         let aliasRoot = environment.homePath(".nvm/alias")
-        guard isRealDirectory(root, environment) else { return [] }
+        guard isRealDirectory(root, environment, walker) else { return [] }
         let installed = entries(of: root, walker)
             .filter { $0.hasPrefix("v") && version($0) != nil && isDirectory(POSIXWalk.childPath(root, $0)) }
             .sorted { version($0)!.lexicographicallyPrecedes(version($1)!) }
@@ -273,10 +275,13 @@ public enum KnownCleanupRules {
         return numbers.count == parts.count ? numbers : nil
     }
 
-    private static func isRealDirectory(_ path: String, _ environment: ProbeEnvironment) -> Bool {
-        AppSupportCacheRules.verifyRealDirectoryChain(
-            path, below: PathValidator.normalize(environment.homeDirectory)
-        ) != nil
+    private static func isRealDirectory(
+        _ path: String, _ environment: ProbeEnvironment, _ walker: DirectoryWalker
+    ) -> Bool {
+        let home = PathValidator.normalize(environment.homeDirectory)
+        if AppSupportCacheRules.verifyRealDirectoryChain(path, below: home) != nil { return true }
+        if case let .failure(failure) = POSIXWalk.lstatEntry(path) { walker.report(failure) }
+        return false
     }
 
     private static func isDirectory(_ path: String) -> Bool {

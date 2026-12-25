@@ -41,9 +41,9 @@ public struct DirectoryWalker: Sendable {
     typealias OtherVolumeCheck = @Sendable (_ path: String, _ st: stat, _ rootDevice: dev_t) -> Bool
 
     private let isOnOtherVolume: OtherVolumeCheck
-    /// Called when something could not be read for lack of permission. `ScanEngine` uses it to tell an empty
+    /// Called with how many files or folders could not be read for lack of permission. `ScanEngine` uses it to tell an empty
     /// result from a check that could not look.
-    var onUnreadable: (@Sendable () -> Void)?
+    var onUnreadable: (@Sendable (Int) -> Void)?
 
     public init() {
         self.init(isOnOtherVolume: { _, st, rootDevice in POSIXWalk.isOnOtherVolume(st, rootDevice: rootDevice) })
@@ -75,7 +75,7 @@ public struct DirectoryWalker: Sendable {
             rootPath, excludedPaths: excludedPaths, maxDepth: maxDepth, olderThan: cutoffDate,
             allowedExtensions: allowedExtensions, collectMatchedPaths: collectMatchedPaths
         )
-        if summary.permissionErrorCount > 0 { onUnreadable?() }
+        if summary.permissionErrorCount > 0 { onUnreadable?(summary.permissionErrorCount) }
         return summary
     }
 
@@ -87,7 +87,7 @@ public struct DirectoryWalker: Sendable {
 
     /// For the result of listing a folder with `POSIXWalk`.
     func report(_ failure: POSIXFailure?) {
-        if let failure, failure.isPermissionDenied { onUnreadable?() }
+        if let failure, failure.isPermissionDenied { onUnreadable?(1) }
     }
 
     private func walk(
