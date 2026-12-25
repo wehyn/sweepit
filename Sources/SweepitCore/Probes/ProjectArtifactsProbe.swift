@@ -279,12 +279,13 @@ public struct ProjectArtifactsProbe: StorageProbe {
             visited += 1
             if visited.isMultiple(of: 64) { try Task.checkCancellation() }
 
-            POSIXWalk.forEachEntry(in: dir) { name in
-                let child = POSIXWalk.childPath(dir, name)
-                guard case let .success(st) = POSIXWalk.lstatEntry(child),
+            POSIXWalk.forEachStat(in: dir) { entry in
+                guard case let .success(st) = entry.status,
                       (st.st_mode & S_IFMT) == S_IFDIR,   // symlinks and files are skipped
                       st.st_dev == device                 // never cross onto another volume
                 else { return }
+                let name = entry.name
+                let child = entry.path
 
                 if ProjectArtifactRules.isArtifact(name: name, inParent: dir) {
                     found.append(Found(
@@ -315,14 +316,14 @@ public struct ProjectArtifactsProbe: StorageProbe {
 
         while let dir = stack.popLast(), !exceeded {
             try Task.checkCancellation()
-            POSIXWalk.forEachEntry(in: dir) { name in
+            POSIXWalk.forEachStat(in: dir) { entry in
                 guard !exceeded else { return }
-                let child = POSIXWalk.childPath(dir, name)
-                guard case let .success(st) = POSIXWalk.lstatEntry(child) else { return }
+                guard case let .success(st) = entry.status else { return }
                 switch st.st_mode & S_IFMT {
                 case S_IFDIR:
+                    let name = entry.name
                     if name.hasPrefix(".") || ProjectArtifactRules.isArtifact(name: name, inParent: dir) { return }
-                    stack.append(child)
+                    stack.append(entry.path)
                 case S_IFREG:
                     filesSeen += 1
                     if filesSeen > ProjectArtifactRules.maxFilesPerProjectCheck {

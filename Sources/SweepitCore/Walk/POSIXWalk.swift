@@ -47,6 +47,37 @@ enum POSIXWalk {
         return nil
     }
 
+    /// An entry from `forEachStat`. Only valid inside its closure, because the name is not copied.
+    struct StatEntry {
+        let parent: String
+        let nameBytes: UnsafePointer<CChar>
+        /// What `lstatEntry` returns for `path`.
+        let status: Result<stat, POSIXFailure>
+
+        var name: String { String(cString: nameBytes) }
+        var path: String { childPath(parent, name) }
+    }
+
+    /// `forEachEntry` plus `lstatEntry` in one step, for walks over many files. The kernel looks each entry up in
+    /// the open folder instead of resolving its full path again, and names and paths are only built when read.
+    @discardableResult
+    static func forEachStat(in dirPath: String, _ body: (StatEntry) throws -> Void) rethrows -> POSIXFailure? {
+        guard let dir = opendir(dirPath) else { return POSIXFailure(code: errno) }
+        defer { closedir(dir) }
+        let descriptor = dirfd(dir)
+        let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name)!
+        while let entry = readdir(dir) {
+            let name = UnsafeRawPointer(entry).advanced(by: nameOffset).assumingMemoryBound(to: CChar.self)
+            if strcmp(name, ".") == 0 || strcmp(name, "..") == 0 { continue }
+            var st = stat()
+            let status: Result<stat, POSIXFailure> = fstatat(descriptor, name, &st, AT_SYMLINK_NOFOLLOW) == 0
+                ? .success(st)
+                : .failure(POSIXFailure(code: errno))
+            try body(StatEntry(parent: dirPath, nameBytes: name, status: status))
+        }
+        return nil
+    }
+
     static func childPath(_ parent: String, _ name: String) -> String {
         parent == "/" ? "/\(name)" : "\(parent)/\(name)"
     }
