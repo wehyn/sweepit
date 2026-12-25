@@ -10,7 +10,7 @@ import Synchronization
 /// With `SWEEPIT_SHOT=/path.png` it shows the panel in a plain window, saves a screenshot and quits.
 /// Optional: `SWEEPIT_PAGE` (home, safeOnly, addReview, safe, review, manual, item, applications,
 /// diskMap, activity, macStatus, quitting, settings, confirm, confirmTrash, cleaning, cleaned, failed,
-/// stopped, uninstall, noaccess, unfinished, empty, emptyUnfinished), `SWEEPIT_ITEM` (item ID for the item page), `SWEEPIT_TRASH_OFF=1`
+/// stopped, uninstall, noaccess, accessLost, unfinished, empty, emptyUnfinished), `SWEEPIT_ITEM` (item ID for the item page), `SWEEPIT_TRASH_OFF=1`
 /// (turns off Move Review items to the Trash), `SWEEPIT_DARK=1`, `SWEEPIT_BACKDROP` (wallpaper, white, black, busy), `SWEEPIT_SCROLL` (points).
 @MainActor
 enum DemoMode {
@@ -39,12 +39,14 @@ enum DemoMode {
         let support = URL(fileURLWithPath: home + "/support")
         let log = OperationLogStore(fileURL: support.appendingPathComponent("operations.jsonl"))
         let settings = AppSettingsStore(defaults: UserDefaults(suiteName: "sweepit.demo")!)
-        settings.dismissedFDABanner = false
+        // Dismissed before access was given: losing it later must still show the notice.
+        settings.dismissedFDABanner = page == "accessLost"
+        if page == "accessLost" { chmod(home + "/locked", 0o700) }
         // Real apps must never be listed here, because their Quit buttons would work.
         let apps = DemoApps()
         let model = AppModel(
             settings: settings,
-            fdaChecker: FullDiskAccessChecker(probePaths: [home + (env["SWEEPIT_PAGE"] == "noaccess" ? "/locked" : "")]),
+            fdaChecker: FullDiskAccessChecker(probePaths: [home + (["noaccess", "accessLost"].contains(page) ? "/locked" : "")]),
             loginController: DemoLoginController(),
             scanEngine: ScanEngine(probes: BuiltInProbes.all(), environment: environment),
             operationLogStore: log,
@@ -255,6 +257,9 @@ enum DemoMode {
             await wait { model.appUsage.byMemory.apps.contains { quitter.phase(for: $0) == .stillOpen } }
             for app in model.appUsage.byMemory.apps where app.name == "Maps" { quitter.quit(app) }
         case "settings": model.open(.settings)
+        case "accessLost":
+            chmod(NSTemporaryDirectory() + "sweepit-demo-\(ProcessInfo.processInfo.processIdentifier)/home/locked", 0)
+            model.refreshFDAStatus()
         default: break
         }
     }

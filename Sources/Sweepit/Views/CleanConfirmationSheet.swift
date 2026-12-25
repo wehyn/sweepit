@@ -19,7 +19,7 @@ struct ConfirmationContext {
     var pathPicker: PathPicker?
 }
 
-/// Last step before anything is removed: exact targets, risk badges and running-app warnings.
+/// Last step before anything is removed: every target with its size, risk badges and running-app warnings.
 /// App actions also show their progress here; a normal clean reports it in the Clean bar.
 struct CleanConfirmationSheet: View {
     let plan: CleanPlan
@@ -53,7 +53,10 @@ struct CleanConfirmationSheet: View {
                 runningAppBanner
             }
 
-            targetList
+            VStack(alignment: .leading, spacing: SweepitTokens.stackGap) {
+                if context?.pathPicker == nil { SectionCaption(text: countText) }
+                targetList
+            }
 
             Group {
                 if isCleaning {
@@ -81,13 +84,16 @@ struct CleanConfirmationSheet: View {
                 } else {
                     ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
-                        itemRow(item)
+                        itemHeader(item)
+                        // Not in one view with the header, so only the rows on screen are built.
+                        ForEach(targets(of: item)) { targetRow($0) }
+                        Color.clear.frame(height: 8)
                     }
                 }
             }
         }
         // As tall as its rows, up to a limit, so a short list leaves no empty card.
-        .frame(maxHeight: 230)
+        .frame(maxHeight: 280)
         .fixedSize(horizontal: false, vertical: true)
         .sweepitCard(padding: 0)
     }
@@ -124,7 +130,7 @@ struct CleanConfirmationSheet: View {
         ) { EmptyView() }
     }
 
-    private func itemRow(_ item: ScanItem) -> some View {
+    private func itemHeader(_ item: ScanItem) -> some View {
         let itemConflicts = conflictByItemID[item.id] ?? []
         let badge = riskBadge(for: item)
 
@@ -148,18 +154,43 @@ struct CleanConfirmationSheet: View {
             Text(actionDescription(for: item))
                 .font(.subheadline)
                 .foregroundStyle(SweepitColor.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+    }
 
-            ForEach(item.targetPaths.prefix(3), id: \.self) { path in
-                pathText(path)
-            }
-            if item.targetPaths.count > 3 {
-                Text("and \(item.targetPaths.count - 3) more. Copy Plan lists them all.")
+    /// One path of an item. Only folders found one by one have a size of their own.
+    private struct Target: Identifiable {
+        let path: String
+        var bytes: Int64?
+        var isOpen = false
+        var id: String { path }
+    }
+
+    private func targets(of item: ScanItem) -> [Target] {
+        guard !item.children.isEmpty else { return item.targetPaths.map { Target(path: $0) } }
+        let openIDs = Set((conflictByItemID[item.id] ?? []).compactMap(\.childID))
+        return item.children.map { Target(path: $0.path, bytes: $0.bytes, isOpen: openIDs.contains($0.id)) }
+    }
+
+    private func targetRow(_ target: Target) -> some View {
+        HStack(spacing: 8) {
+            pathText(target.path)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if target.isOpen { BadgeText("Open", color: SweepitColor.review) }
+            if let bytes = target.bytes {
+                Text(ByteFormatting.adaptive(from: bytes))
                     .font(.subheadline)
+                    .monospacedDigit()
                     .foregroundStyle(SweepitColor.muted)
+                    .fixedSize()
             }
         }
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 10)
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 
     private func pathText(_ path: String) -> some View {
@@ -226,6 +257,11 @@ struct CleanConfirmationSheet: View {
                 .fixedSize()
                 .help("Copy the full list of paths")
         }
+    }
+
+    private var countText: String {
+        let count = plan.targetCount
+        return count == 1 ? "1 file or folder" : "All \(count) files and folders"
     }
 
     private var titleText: String {

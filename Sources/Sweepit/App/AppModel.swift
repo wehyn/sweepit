@@ -183,9 +183,12 @@ final class AppModel {
             totalBytes: 0,
             availableBytes: 0
         )
-        self.fdaStatus = fdaChecker.check()
+        let fdaStatus = fdaChecker.check()
+        self.fdaStatus = fdaStatus
         self.launchAtLoginState = loginController.currentState()
         self.scanSnapshot = ScanSnapshot(items: [], completedProbes: 0, totalProbes: 0, isComplete: false)
+
+        if fdaStatus == .granted { forgetFDABannerDismissal() }
 
         // Start lightweight background polling immediately if menu bar is configured to CPU load.
         updateMetricsPolling()
@@ -198,6 +201,18 @@ final class AppModel {
                 await self.refreshVolume()
             }
         }
+    }
+
+    /// Checks Full Disk Access again. An update of the app or a change in System Settings can take it away.
+    func refreshFDAStatus() {
+        let status = fdaChecker.check()
+        if status != fdaStatus { fdaStatus = status }
+        if status == .granted { forgetFDABannerDismissal() }
+    }
+
+    /// "Dismiss for now" ends once access is there, so losing it later is not silent.
+    private func forgetFDABannerDismissal() {
+        if dismissedFDABanner { dismissedFDABanner = false }
     }
 
     /// Reads free space again and warns when it is low.
@@ -314,7 +329,10 @@ final class AppModel {
         isPanelVisible = visible
         // Otherwise the dialog would still be there next time, asking about an old plan.
         if !visible { discardCleanPlan() }
-        if visible { Task { await refreshVolume() } }
+        if visible {
+            refreshFDAStatus()
+            Task { await refreshVolume() }
+        }
         updateMetricsPolling()
         updateAppUsagePolling()
         updateDiskMapPrefetching()
@@ -416,7 +434,7 @@ final class AppModel {
     func refreshStatus() {
         volume = VolumeSummary.current() ?? volume
         checkLowSpaceAlert()
-        fdaStatus = fdaChecker.check()
+        refreshFDAStatus()
         launchAtLoginState = loginController.currentState()
 
         guard !isCleaning else { return }
@@ -656,11 +674,8 @@ final class AppModel {
     }
 
     func recheckFullDiskAccess() {
-        fdaStatus = fdaChecker.check()
-        if fdaStatus == .granted {
-            dismissedFDABanner = false
-            refreshStatus()
-        }
+        refreshFDAStatus()
+        if fdaStatus == .granted { refreshStatus() }
     }
 
     var isBundledApp: Bool {
