@@ -26,6 +26,9 @@ Built from scratch in Swift 6 and SwiftUI for macOS 15+. Uses Liquid Glass on ma
 # Build everything with warnings as errors and run the unit tests
 ./scripts/check.sh
 
+# Before a release: real cleans on made-up files, in a throwaway macOS account (asks for your password)
+./scripts/real-clean-test.sh
+
 # Build and launch from the menu bar
 swift run Sweepit
 
