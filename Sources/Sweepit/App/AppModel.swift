@@ -300,6 +300,7 @@ final class AppModel {
         if !visible { discardCleanPlan() }
         updateMetricsPolling()
         updateAppUsagePolling()
+        updateDiskMapPrefetching()
     }
 
     func refreshLiveMetricsNow() {

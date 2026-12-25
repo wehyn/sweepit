@@ -48,6 +48,16 @@ extension AppModel {
         }
     }
 
+    /// Scanning ahead only pays off while the map is on screen. A scan the user asked for goes on, so its
+    /// result is there when they come back.
+    func updateDiskMapPrefetching() {
+        if isPanelVisible && isShowingDiskMap {
+            prefetchDiskMapChildren()
+        } else {
+            cancelDiskMapPrefetches(keeping: nil)
+        }
+    }
+
     /// Rescans the folder being shown: the whole root at the top level, otherwise just that folder.
     func refreshDiskMap() {
         if diskMapDrillStack.count > 1 {
@@ -210,7 +220,7 @@ extension AppModel {
 
     /// Scans the largest not-yet-scanned subfolders of the folder being shown, one level ahead.
     fileprivate func prefetchDiskMapChildren() {
-        guard !isScanningDiskMap, let node = currentDiskMapNode else { return }
+        guard isPanelVisible, isShowingDiskMap, !isScanningDiskMap, let node = currentDiskMapNode else { return }
         let candidates = node.children
             .filter(needsDiskMapScan)
             .prefix(Self.prefetchLimit)
