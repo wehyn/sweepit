@@ -53,6 +53,7 @@ extension AppModel {
         updateMetricsPolling()
         updateAppUsagePolling()
         startDiskMapScanIfNeeded()
+        updateDiskMapPrefetching()
         startAppsInventoryIfNeeded()
         if page == .settings {
             fetchOneShotLivePreviewIfNeeded()
