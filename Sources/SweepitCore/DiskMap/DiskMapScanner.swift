@@ -93,14 +93,13 @@ public struct DiskMapScanner: Sendable {
         var children: [DiskTreeNode] = []
         var directories: [(name: String, path: String)] = []
         var permissionErrors = 0
-        let listFailure = try POSIXWalk.forEachEntry(in: root) { name in
+        let listFailure = try POSIXWalk.forEachStat(in: root) { entry in
             try context.tick()
-            let path = POSIXWalk.childPath(root, name)
-            switch context.classify(path) {
+            switch context.classify(entry.status) {
             case let .file(bytes):
-                children.append(DiskTreeNode(name: name, path: path, bytes: bytes, itemCount: 1, kind: .file))
+                children.append(DiskTreeNode(name: entry.name, path: entry.path, bytes: bytes, itemCount: 1, kind: .file))
             case .directory:
-                directories.append((name, path))
+                directories.append((entry.name, entry.path))
             case .permissionDenied:
                 permissionErrors += 1
             case .skip:
@@ -193,9 +192,9 @@ private final class WalkContext: Sendable {
 
     /// Classifies one entry without following symlinks. Regular files that are extra hard links to an
     /// already-counted inode, other volumes, symlinks and special files are skipped.
-    func classify(_ path: String) -> Entry {
+    func classify(_ status: Result<stat, POSIXFailure>) -> Entry {
         let st: stat
-        switch POSIXWalk.lstatEntry(path) {
+        switch status {
         case let .success(value):
             st = value
         case let .failure(failure):
@@ -234,10 +233,11 @@ private final class WalkContext: Sendable {
 
         var children: [DiskTreeNode] = []
         var permissionErrors = 0
-        let failure = try POSIXWalk.forEachEntry(in: path) { childName in
+        let failure = try POSIXWalk.forEachStat(in: path) { entry in
             try tick()
-            let childPath = POSIXWalk.childPath(path, childName)
-            switch classify(childPath) {
+            let childName = entry.name
+            let childPath = entry.path
+            switch classify(entry.status) {
             case let .file(bytes):
                 children.append(DiskTreeNode(name: childName, path: childPath, bytes: bytes, itemCount: 1, kind: .file))
             case .directory:
@@ -276,18 +276,17 @@ private final class WalkContext: Sendable {
         var visited = 0
 
         while let dirPath = stack.popLast() {
-            let failure = try POSIXWalk.forEachEntry(in: dirPath) { name in
+            let failure = try POSIXWalk.forEachStat(in: dirPath) { entry in
                 visited += 1
                 if visited.isMultiple(of: 512) { try tick() }
-                let path = POSIXWalk.childPath(dirPath, name)
-                switch classify(path) {
+                switch classify(entry.status) {
                 case let .file(fileBytes):
                     hasEntries = true
                     bytes += fileBytes
                     items += 1
                 case .directory:
                     hasEntries = true
-                    stack.append(path)
+                    stack.append(entry.path)
                 case .permissionDenied:
                     permissionErrors += 1
                 case .skip:

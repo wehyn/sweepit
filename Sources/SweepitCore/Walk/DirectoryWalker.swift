@@ -94,10 +94,9 @@ public struct DirectoryWalker: Sendable {
 
         // Single regular file case.
         if (rootStat.st_mode & S_IFMT) == S_IFREG {
-            let fileURL = URL(fileURLWithPath: standardizedRoot)
             let mtime = modificationDate(from: rootStat)
             if matchesFilters(
-                url: fileURL,
+                name: (standardizedRoot as NSString).lastPathComponent,
                 mtime: mtime,
                 cutoffDate: cutoffDate,
                 allowedExtensions: allowedExtensions
@@ -130,14 +129,13 @@ public struct DirectoryWalker: Sendable {
                 try Task.checkCancellation()
             }
 
-            let openFailure = try POSIXWalk.forEachEntry(in: dirPath) { name in
-                let childPath = POSIXWalk.childPath(dirPath, name)
-                if !excludedPaths.isEmpty && excludedPaths.contains(childPath) {
+            let openFailure = try POSIXWalk.forEachStat(in: dirPath) { entry in
+                if !excludedPaths.isEmpty && excludedPaths.contains(entry.path) {
                     return
                 }
 
                 let st: stat
-                switch POSIXWalk.lstatEntry(childPath) {
+                switch entry.status {
                 case let .success(value):
                     st = value
                 case let .failure(failure):
@@ -152,6 +150,7 @@ public struct DirectoryWalker: Sendable {
                 }
 
                 if modeType == S_IFDIR {
+                    let childPath = entry.path
                     if isOnOtherVolume(childPath, st, rootStat.st_dev) {
                         containsOtherVolume = true
                         return
@@ -159,7 +158,7 @@ public struct DirectoryWalker: Sendable {
                     if let maxDepth, depth + 1 >= maxDepth {
                         // When limited to direct children, allow matching packages/bundles if extension matches.
                         if let allowedExtensions {
-                            let ext = (name as NSString).pathExtension.lowercased()
+                            let ext = (entry.name as NSString).pathExtension.lowercased()
                             if allowedExtensions.contains(ext) {
                                 let sub = try measure(at: childPath, excludedPaths: excludedPaths)
                                 totalBytes += sub.allocatedBytes
@@ -179,9 +178,8 @@ public struct DirectoryWalker: Sendable {
                     stack.append((childPath, depth + 1))
                 } else if modeType == S_IFREG {
                     let mtime = modificationDate(from: st)
-                    let childURL = URL(fileURLWithPath: childPath)
                     guard matchesFilters(
-                        url: childURL,
+                        name: entry.name,
                         mtime: mtime,
                         cutoffDate: cutoffDate,
                         allowedExtensions: allowedExtensions
@@ -204,7 +202,7 @@ public struct DirectoryWalker: Sendable {
                     totalCount += 1
                     newestDate = newer(newestDate, mtime)
                     if collectMatchedPaths {
-                        matched.append(childPath)
+                        matched.append(entry.path)
                     }
                 }
             }
@@ -240,7 +238,7 @@ public struct DirectoryWalker: Sendable {
     }
 
     private func matchesFilters(
-        url: URL,
+        name: @autoclosure () -> String,
         mtime: Date,
         cutoffDate: Date?,
         allowedExtensions: Set<String>?
@@ -249,7 +247,7 @@ public struct DirectoryWalker: Sendable {
             return false
         }
         if let allowedExtensions {
-            let ext = url.pathExtension.lowercased()
+            let ext = (name() as NSString).pathExtension.lowercased()
             if !allowedExtensions.contains(ext) {
                 return false
             }

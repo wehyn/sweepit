@@ -51,6 +51,53 @@ struct WalkFoundationTests {
         }
     }
 
+    @Test("Listing with status matches looking up every path on its own")
+    func statListingMatchesLstat() throws {
+        try withTempDir { root in
+            try write(root, "file.txt")
+            try write(root, "..hidden")
+            try write(root, "naïve 名前 🧹.log")
+            try write(root, String(repeating: "n", count: 255))
+            try write(root, "folder/inner.txt")
+            let fm = FileManager.default
+            try fm.createSymbolicLink(atPath: root.path + "/link", withDestinationPath: "folder")
+            try fm.createSymbolicLink(atPath: root.path + "/broken", withDestinationPath: "missing")
+
+            var expected: [String: POSIXWalk.FileIdentity] = [:]
+            POSIXWalk.forEachEntry(in: root.path) { name in
+                if case let .success(st) = POSIXWalk.lstatEntry(POSIXWalk.childPath(root.path, name)) {
+                    expected[name] = POSIXWalk.FileIdentity(st)
+                }
+            }
+            var found: [String: POSIXWalk.FileIdentity] = [:]
+            var links: Set<String> = []
+            POSIXWalk.forEachStat(in: root.path) { entry in
+                #expect(entry.path == root.path + "/" + entry.name)
+                guard case let .success(st) = entry.status else { return }
+                found[entry.name] = POSIXWalk.FileIdentity(st)
+                if (st.st_mode & S_IFMT) == S_IFLNK { links.insert(entry.name) }
+            }
+            #expect(found == expected)
+            #expect(found.count == 7)
+            #expect(links == ["link", "broken"])
+            #expect(POSIXWalk.forEachStat(in: root.path + "/missing") { _ in }?.code == ENOENT)
+        }
+    }
+
+    @Test("Entries of a folder that may be listed but not entered count as permission errors")
+    func unsearchableFolder() throws {
+        try withTempDir { root in
+            try write(root, "locked/file.dat")
+            let locked = root.appendingPathComponent("locked").path
+            try #require(chmod(locked, 0o400) == 0)
+            defer { chmod(locked, 0o700) }
+
+            let summary = try DirectoryWalker().measure(at: root.path)
+            #expect(summary.permissionErrorCount == 1)
+            #expect(summary.itemCount == 0)
+        }
+    }
+
     @Test("Hard-linked files are reclaimable only when every link is inside the walk")
     func reclaimableNeedsEveryLink() throws {
         try withTempDir { root in
