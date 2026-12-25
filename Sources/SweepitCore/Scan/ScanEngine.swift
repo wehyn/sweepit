@@ -40,8 +40,9 @@ public struct ScanEngine: Sendable {
                             do {
                                 try Task.checkCancellation()
                                 let items = try await probe.run(walker: walker, environment: environment)
-                                // Items that were found show their own unreadable folders.
-                                return (items, items.isEmpty && sawUnreadable.withLock { $0 })
+                                // Items show their own unreadable folders, so only the rest is reported here.
+                                let isShown = items.contains { $0.permissionErrorCount > 0 }
+                                return (items, !isShown && sawUnreadable.withLock { $0 })
                             } catch {
                                 return ([], true)
                             }

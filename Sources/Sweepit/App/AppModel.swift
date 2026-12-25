@@ -427,6 +427,9 @@ final class AppModel {
         let engine = scanEngine
         scanTask = Task {
             for await snapshot in engine.scanStream() {
+                // The history keeps free space as it is now, not as it was before the scan. Read first, so the end
+                // of a scan is published and recorded in one step.
+                if snapshot.isComplete { await self.refreshVolume() }
                 if Task.isCancelled { return }
                 self.scanSnapshot = snapshot
                 self.completedProbes = snapshot.completedProbes
@@ -437,9 +440,6 @@ final class AppModel {
                 if snapshot.isComplete {
                     self.lastScannedAt = snapshot.scannedAt
                     self.isScanning = false
-                    // The history keeps free space as it is now, not as it was before the scan.
-                    await self.refreshVolume()
-                    if Task.isCancelled { return }
                     self.recordCompletedScan(snapshot)
                 }
             }

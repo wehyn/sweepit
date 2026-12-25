@@ -75,9 +75,7 @@ public enum UserCacheRules {
         let name = folder.lowercased()
         if toolCacheNames.contains(name) || HomeCacheRules.safeDirectoryNames.contains(name) { return true }
         let owners = [folder] + updaterSuffixes.filter(folder.hasSuffix).map { String(folder.dropLast($0.count)) }
-        return owners.contains {
-            resolver.resolve(folderName: $0).bundleID != nil || AppSupportAppResolver.alias(forFolderName: $0) != nil
-        }
+        return owners.contains(where: resolver.recognizes)
     }
 
     static func bundleID(forRelativePath relative: String) -> String? {

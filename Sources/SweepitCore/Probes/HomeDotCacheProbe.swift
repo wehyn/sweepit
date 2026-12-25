@@ -32,8 +32,7 @@ public struct HomeDotCacheProbe: StorageProbe {
         var reviewNewest: Date?
         var reviewPermissionErrors = 0
 
-        walker.reportIfUnreadable(root)
-        try POSIXWalk.forEachEntry(in: root) { name in
+        let failure = try POSIXWalk.forEachEntry(in: root) { name in
             try Task.checkCancellation()
             guard let tier = HomeCacheRules.classify(entryName: name) else { return }
 
@@ -83,6 +82,8 @@ public struct HomeDotCacheProbe: StorageProbe {
                 )
             }
         }
+
+        walker.report(failure)
 
         var items: [ScanItem] = []
 

@@ -220,6 +220,17 @@ public struct AppSupportAppResolver: Sendable {
         knownAliases[folderName.lowercased()].map { ($0.bundleIDs, $0.displayName) }
     }
 
+    /// `true` when `folderName` is a bundle ID or exactly the name of a known app. `resolve` also guesses from the
+    /// start of a name, which is good enough for a title but not for deciding what may be deleted.
+    func recognizes(folderName: String) -> Bool {
+        let name = folderName.lowercased()
+        if byBundleID[name] != nil || OtherUserCachesProbe.looksLikeBundleIdentifier(folderName) { return true }
+        if byExactName[name] != nil || byCompactName[Self.compactKey(folderName)] != nil { return true }
+        guard let alias = Self.knownAliases[name] else { return false }
+        // Aliases without a bundle ID are too specific to mean anything else.
+        return alias.bundleIDs.isEmpty || alias.bundleIDs.contains(where: isInstalled)
+    }
+
     /// `true` when an app with exactly this bundle ID is in one of the Applications folders.
     func isInstalled(bundleID: String) -> Bool {
         byBundleID[bundleID.lowercased()] != nil

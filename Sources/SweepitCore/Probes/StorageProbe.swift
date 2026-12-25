@@ -44,15 +44,17 @@ public struct ProbeEnvironment: Sendable {
         return await scanCache.appResolver.value { AppSupportAppResolver(environment: self) }
     }
 
-    /// Cache folders in `~/Library/Application Support`, walked once per scan for both tiers.
+    /// Cache folders in `~/Library/Application Support`, walked once per scan for both tiers. Unreadable folders are
+    /// reported to the `walker` of the probe that asks first.
     func appSupportDirectories(
-        tier: AppSupportCacheRules.Tier
+        tier: AppSupportCacheRules.Tier,
+        walker: DirectoryWalker = DirectoryWalker()
     ) async throws -> [AppSupportCacheRules.MatchedDirectory] {
         guard let scanCache else {
-            return try AppSupportCacheRules.findMatchedDirectories(in: self, tier: tier)
+            return try AppSupportCacheRules.findMatchedDirectories(in: self, walker: walker).filter { $0.tier == tier }
         }
         return try await scanCache.appSupportDirectories
-            .value { try AppSupportCacheRules.findMatchedDirectories(in: self) }
+            .value { try AppSupportCacheRules.findMatchedDirectories(in: self, walker: walker) }
             .filter { $0.tier == tier }
     }
 

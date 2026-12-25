@@ -213,11 +213,13 @@ struct UserCacheRuleTests {
         ("com.example.app", true), ("com.example.app.ShipIt", true), ("Yarn", true), ("CocoaPods", true),
         ("Mozilla", true), ("Google/Earth", true), ("Some Editor", true), ("some-editor-updater", true),
         ("xyz.example.editor.ShipIt", true), ("t3code-updater", true),
+        ("SomeEditor", true), ("cursor", true), ("some-v2", false), ("some-editor-dev", false), ("arc", false), ("signal", false),
         ("rclone", false), ("deno", false), ("Deno", false), ("my-notes", false), ("unknown-updater", false)
     ])
     func unrecognized(folder: String, isSafe: Bool) async throws {
         let f = try Fixture(); defer { f.cleanup() }
         try f.installApp("Applications/Some Editor.app", bundleID: "xyz.example.editor")
+        try f.installApp("Applications/Cursor Editor.app", bundleID: "com.todesktop.230313mzl4w4u92")
         try f.write("Library/Caches/\(folder)/data")
         let item = try #require(await f.run(OtherUserCachesProbe()).first)
         #expect(item.id == (isSafe ? "other-user-caches" : "user-cache-unrecognized"))
@@ -391,6 +393,31 @@ struct HonestScanTests {
         #expect(chmod(path, 0) == 0)
         defer { chmod(path, 0o755) }
         #expect(await engine.scan().unfinishedProbes > 0)
+    }
+}
+
+@Suite("Unreadable folders beside readable ones")
+struct PartlyUnreadableTests {
+    @Test("A folder that could not be read is reported although the same check found something else", arguments: [
+        "Library/Caches/rclone", "Library/Caches/Google", ".cache/locked", "dev", "Documents",
+        "Library/Application Support/Two", "Library/Application Support/Firefox/Profiles", ".nvm/versions/node"
+    ])
+    func reported(folder: String) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        for readable in ["Library/Caches/com.example.app", ".cache/pip", "Library/Application Support/One/GPUCache"] {
+            try f.write(readable + "/data")
+        }
+        try f.write(folder + "/data")
+        let engine = ScanEngine(probes: BuiltInProbes.all(), environment: f.env)
+        let before = await engine.scan()
+        #expect(before.unfinishedProbes == 0)
+
+        let path = f.env.homePath(folder)
+        #expect(chmod(path, 0) == 0)
+        defer { chmod(path, 0o755) }
+        let after = await engine.scan()
+        #expect(after.unfinishedProbes > 0)
+        #expect(after.items.count >= 3)
     }
 }
 

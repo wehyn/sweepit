@@ -81,8 +81,13 @@ public struct DirectoryWalker: Sendable {
 
     /// For folders that are listed without `measure`. A missing folder is not a problem.
     func reportIfUnreadable(_ folder: String) {
-        guard let onUnreadable, let failure = POSIXWalk.openFailure(folder), failure.isPermissionDenied else { return }
-        onUnreadable()
+        guard onUnreadable != nil else { return }
+        report(POSIXWalk.openFailure(folder))
+    }
+
+    /// For the result of listing a folder with `POSIXWalk`.
+    func report(_ failure: POSIXFailure?) {
+        if let failure, failure.isPermissionDenied { onUnreadable?() }
     }
 
     private func walk(

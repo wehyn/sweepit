@@ -452,6 +452,9 @@ public struct ReclaimEngine: Sendable {
             do {
                 try AnchoredRemoval.remove(target, in: folder)
                 return .removed(.deleted, bytes: before.reclaimableBytes)
+            } catch let refusal as PathValidationError {
+                // Only thrown before anything is deleted.
+                throw refusal
             } catch {
                 // Some of the tree may already be gone.
                 return .partlyRemoved(
@@ -731,14 +734,14 @@ public struct ReclaimEngine: Sendable {
     }
 
     /// Stops at the first path that fails. Each folder is entered and compared with where it really is before
-    /// anything in it is removed by name, so a link put in its place during the password prompt is refused.
+    /// anything in it is removed by name, so a link put in its place after the last check is refused. The paths are
+    /// not resolved here, because that would accept such a link. They must not contain one to begin with.
     /// `-x` keeps `rm` off any volume mounted since the checks.
     static func adminShellCommand(for paths: [String]) -> String {
         paths.map { path in
             let folder = (path as NSString).deletingLastPathComponent
-            let real = PathValidator.resolveRealPath(folder) ?? folder
             let name = "./" + (path as NSString).lastPathComponent
-            return "cd \(posixSingleQuote(real)) && [ \"$(/bin/pwd -P)\" = \(posixSingleQuote(real)) ]"
+            return "cd \(posixSingleQuote(folder)) && [ \"$(/bin/pwd -P)\" = \(posixSingleQuote(folder)) ]"
                 + " && /bin/rm -rfx -- \(posixSingleQuote(name))"
         }.joined(separator: " && ")
     }

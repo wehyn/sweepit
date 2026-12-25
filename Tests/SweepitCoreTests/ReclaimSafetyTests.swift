@@ -276,6 +276,32 @@ struct ReclaimSafetyTests {
         #expect(summary.totalBytesFreed == 0)
     }
 
+    @Test("A target swapped after the last check is refused and counts as nothing freed", arguments: [true, false])
+    func targetSwapAfterValidation(replacedByLink: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let vendor = fixture.home("Library/Caches/vendor")
+        try fixture.write(vendor + "/app/data")
+
+        let swapped = Box(false)
+        var engine = fixture.engine()
+        engine.mountPointCheck = { path in
+            if path == vendor, !swapped.value {
+                swapped.value = true
+                try? FileManager.default.moveItem(atPath: vendor + "/app", toPath: vendor + "/moved")
+                if replacedByLink {
+                    try? FileManager.default.createSymbolicLink(atPath: vendor + "/app", withDestinationPath: vendor + "/moved")
+                }
+            }
+            return false
+        }
+        let summary = await engine.reclaim(items: [fixture.item([vendor + "/app"])])
+        #expect(swapped.value)
+        #expect(fixture.exists(vendor + "/moved/data"))
+        #expect(summary.outcomes.map(\.disposition) == [replacedByLink ? .failed : .skipped])
+        #expect(summary.totalBytesFreed == 0)
+    }
+
     @Test("An opened folder stays the one that was checked, and links inside a tree are not followed")
     func removesThroughOpenFolders() throws {
         let fixture = try Fixture()
@@ -586,20 +612,25 @@ struct ReclaimSafetyTests {
             + " && cd '/' && [ \"$(/bin/pwd -P)\" = '/' ] && /bin/rm -rfx -- './it'\\''s'")
     }
 
-    @Test("The admin command removes its targets, but nothing once their folder was swapped for a link", arguments: [false, true])
-    func adminCommandRuns(swapped: Bool) throws {
+    @Test("The admin command removes its targets, but nothing once their folder was swapped for a link", arguments: [
+        (false, false), (true, false), (true, true)
+    ])
+    func adminCommandRuns(swapped: Bool, beforeBuilding: Bool) throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
-        let folder = fixture.root.appendingPathComponent("it's images").path
+        // The temporary folder itself is behind a link, which the command refuses as well.
+        let folder = try #require(PathValidator.resolveRealPath(fixture.root.path)) + "/it's images"
         let outside = fixture.root.appendingPathComponent("outside").path
         try fixture.write(folder + "/-a b/data")
         try fixture.write(folder + "/kept")
         let secret = try fixture.write(outside + "/-a b/data")
-        let command = ReclaimEngine.adminShellCommand(for: [folder + "/-a b"])
+        var command = ReclaimEngine.adminShellCommand(for: [folder + "/-a b"])
         if swapped {
             try FileManager.default.moveItem(atPath: folder, toPath: folder + "-moved")
             try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: outside)
         }
+
+        if beforeBuilding { command = ReclaimEngine.adminShellCommand(for: [folder + "/-a b"]) }
 
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")

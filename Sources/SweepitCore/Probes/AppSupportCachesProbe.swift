@@ -14,7 +14,7 @@ public struct AppSupportCachesProbe: StorageProbe {
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         walker.reportIfUnreadable(environment.homePath("Library/Application Support"))
-        let matched = try await environment.appSupportDirectories(tier: .safe)
+        let matched = try await environment.appSupportDirectories(tier: .safe, walker: walker)
         guard !matched.isEmpty else { return [] }
 
         let resolver = await environment.appResolver()
@@ -110,7 +110,7 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         walker.reportIfUnreadable(environment.homePath("Library/Application Support"))
-        let matched = try await environment.appSupportDirectories(tier: .review)
+        let matched = try await environment.appSupportDirectories(tier: .review, walker: walker)
         guard !matched.isEmpty else { return [] }
 
         let resolver = await environment.appResolver()

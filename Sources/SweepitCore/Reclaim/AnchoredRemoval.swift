@@ -16,15 +16,16 @@ enum AnchoredRemoval {
         }
     }
 
-    /// Opens `path`, refusing a link at `anchor` or anywhere below it. The caller closes the result.
+    /// Opens `path` for work on entries that are known by name, refusing a link at `anchor` or anywhere below
+    /// it. The caller closes the result.
     static func openFolder(_ path: String, below anchor: String) throws -> Int32 {
-        let root = open(anchor, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let root = open(anchor, O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw openError(errno, path: anchor) }
         defer { close(root) }
         let relative = path.utf8.dropFirst(anchor.utf8.count).drop { $0 == UInt8(ascii: "/") }
         let folder = openat(
             root, relative.isEmpty ? "." : String(decoding: relative, as: UTF8.self),
-            O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
+            O_SEARCH | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
         )
         guard folder >= 0 else { throw openError(errno, path: path) }
         return folder
@@ -57,9 +58,9 @@ enum AnchoredRemoval {
     ) throws {
         guard isFolder else {
             // Something else may delete cache files at the same time.
-            guard unlinkat(parent, name, 0) == 0 || errno == ENOENT else {
-                throw Failure.system(path: path(), code: errno)
-            }
+            guard unlinkat(parent, name, 0) != 0 else { return }
+            let code = errno
+            if code != ENOENT { throw Failure.system(path: path(), code: code) }
             return
         }
 
@@ -68,7 +69,7 @@ enum AnchoredRemoval {
         guard descriptor >= 0 else {
             let code = errno
             // An empty folder can be removed without being readable.
-            if code == ENOENT || unlinkat(parent, name, AT_REMOVEDIR) == 0 { return }
+            if code == ENOENT || unlinkat(parent, name, AT_REMOVEDIR) == 0 || errno == ENOENT { return }
             throw Failure.system(path: path, code: code)
         }
         guard let stream = fdopendir(descriptor) else {

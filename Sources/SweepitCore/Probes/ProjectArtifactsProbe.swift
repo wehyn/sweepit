@@ -193,11 +193,16 @@ public struct ProjectArtifactsProbe: StorageProbe {
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         let roots = ProjectArtifactRules.scanRoots(userFolders: userFolders(), environment: environment)
+        // A folder inside an unreadable one can't be told from a missing one, except by the error.
+        for folder in ProjectArtifactRules.defaultRootRelativePaths.map(environment.homePath) + userFolders() {
+            if case let .failure(failure) = POSIXWalk.lstatEntry(folder) { walker.report(failure) }
+        }
         guard !roots.isEmpty else { return [] }
 
         let library = environment.homePath("Library")
         var found: [Found] = []
         for root in roots {
+            walker.reportIfUnreadable(root)
             found += try Self.findArtifacts(in: root, excluding: library)
         }
 

@@ -183,7 +183,9 @@ public struct OtherUserCachesProbe: StorageProbe {
         // Shared vendor folders are listed one level down so one app's row never covers another's.
         let candidates = entries.filter { !$0.hasPrefix(".") }.flatMap { entry -> [String] in
             guard UserCacheRules.sharedVendorFolders.contains(entry) else { return [entry] }
-            let nested = (try? fm.contentsOfDirectory(atPath: (root as NSString).appendingPathComponent(entry))) ?? []
+            let vendor = (root as NSString).appendingPathComponent(entry)
+            walker.reportIfUnreadable(vendor)
+            let nested = (try? fm.contentsOfDirectory(atPath: vendor)) ?? []
             return nested.filter { !$0.hasPrefix(".") }.map { "\(entry)/\($0)" }
         }
 
@@ -406,8 +408,7 @@ public struct SimulatorRuntimesProbe: StorageProbe {
         let root = environment.systemPath("Library/Developer/CoreSimulator/Images")
         var children: [ScanChildItem] = []
         var permissionErrors = 0
-        walker.reportIfUnreadable(root)
-        try POSIXWalk.forEachEntry(in: root) { name in
+        let failure = try POSIXWalk.forEachEntry(in: root) { name in
             guard !name.hasPrefix("."), !Self.nonImageNames.contains(name.lowercased()) else { return }
             let path = POSIXWalk.childPath(root, name)
             let summary = try walker.measure(at: path)
@@ -423,6 +424,7 @@ public struct SimulatorRuntimesProbe: StorageProbe {
                 lastModified: summary.mostRecentModificationDate
             ))
         }
+        walker.report(failure)
         children.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
 
         let total = children.reduce(Int64(0)) { $0 + $1.bytes }
