@@ -25,7 +25,8 @@ public struct RunningAppDetector: Sendable {
     /// Known macOS bundle identifiers associated with Sweepit's dedicated probes.
     public static let probeBundleIdentifiers: [String: [String]] = [
         "xcode-derived-data": ["com.apple.dt.Xcode"],
-        "simulator-runtimes": ["com.apple.iphonesimulator", "com.apple.dt.Xcode"],
+        SimulatorRuntimesProbe.devicesItemID: ["com.apple.iphonesimulator", "com.apple.dt.Xcode"],
+        SimulatorRuntimesProbe.imagesItemID: ["com.apple.iphonesimulator", "com.apple.dt.Xcode"],
         "chrome-cache": [
             "com.google.Chrome",
             "com.google.Chrome.beta",
@@ -173,7 +174,7 @@ public struct RunningAppDetector: Sendable {
         normalizedRunning: [(lower: String, original: String)],
         normalizedNames: [(lower: String, compact: String, strippedCompact: String, original: String)]
     ) -> String? {
-        var candidates: [String] = []
+        var candidates = item.flatMap { Self.probeBundleIdentifiers[$0.id] } ?? []
         if let hint = child.bundleIdentifierHint {
             candidates.append(hint)
         }
@@ -187,6 +188,13 @@ public struct RunningAppDetector: Sendable {
         }
         if !candidates.isEmpty,
            let matched = firstMatchingBundleID(candidates: candidates, normalizedRunning: normalizedRunning) {
+            return matched
+        }
+        // Cache folder names are looser evidence, down to a vendor's `com.brave`. A wrong match only skips a cache.
+        if let owners = UserCacheRules.possibleOwners(ofCacheAt: child.path),
+           let matched = firstMatchingBundleID(
+               candidates: owners.bundleIDs, normalizedRunning: normalizedRunning, minimumParts: 2
+           ) {
             return matched
         }
 
@@ -233,6 +241,7 @@ public struct RunningAppDetector: Sendable {
             let stripped = AppSupportAppResolver.stripChannelSuffix(appFolder)
             if stripped != appFolder { names.append(stripped) }
         }
+        names += UserCacheRules.possibleOwners(ofCacheAt: child.path)?.names ?? []
         if let item {
             names.append(contentsOf: appNameCandidates(for: item))
             if item.id == AppSupportServiceWorkersProbe.itemID,
@@ -288,7 +297,8 @@ public struct RunningAppDetector: Sendable {
 
     private func firstMatchingBundleID(
         candidates: [String],
-        normalizedRunning: [(lower: String, original: String)]
+        normalizedRunning: [(lower: String, original: String)],
+        minimumParts: Int = 3
     ) -> String? {
         for candidate in candidates {
             let candidateLower = candidate.lowercased()
@@ -300,10 +310,10 @@ public struct RunningAppDetector: Sendable {
                 }
                 let runningParts = runningLower.split(separator: ".").count
                 // Match helper/updater sub-bundles (e.g. com.microsoft.VSCode.ShipIt <-> com.microsoft.VSCode).
-                if runningParts >= 3 && candidateLower.hasPrefix(runningLower + ".") {
+                if runningParts >= minimumParts && candidateLower.hasPrefix(runningLower + ".") {
                     return runningOriginal
                 }
-                if candidateParts >= 3 && runningLower.hasPrefix(candidateLower + ".") {
+                if candidateParts >= minimumParts && runningLower.hasPrefix(candidateLower + ".") {
                     return runningOriginal
                 }
             }

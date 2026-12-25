@@ -9,6 +9,8 @@ public enum AppAction: String, Sendable, Hashable {
 /// Why an app action can't run right now.
 public enum AppActionBlock: Equatable, Sendable {
     case running(appName: String)
+    /// A helper that isn't a regular app is running from inside the bundle.
+    case helperRunning(appName: String, helperName: String)
     case notRemovable(reason: String)
     case nothingToClear
 
@@ -16,6 +18,8 @@ public enum AppActionBlock: Equatable, Sendable {
         switch self {
         case let .running(appName):
             "\(appName) is running. Quit it first, then try again."
+        case let .helperRunning(appName, helperName):
+            "\(appName) is still running in the background (\(helperName)). Quit it, or turn it off in System Settings > General > Login Items & Extensions, then try again."
         case let .notRemovable(reason):
             reason
         case .nothingToClear:
@@ -40,10 +44,14 @@ public enum AppActionPlanner {
         for action: AppAction,
         app: InstalledApp,
         runningBundleIDs: Set<String>,
+        runningExecutablePaths: [String] = [],
         detector: RunningAppDetector = RunningAppDetector()
     ) -> AppActionBlock? {
         if runningBundleID(for: app, runningBundleIDs: runningBundleIDs, detector: detector) != nil {
             return .running(appName: app.displayName)
+        }
+        if let helper = PathsInUse.executable(inside: app.bundlePath, executablePaths: runningExecutablePaths) {
+            return .helperRunning(appName: app.displayName, helperName: (helper as NSString).lastPathComponent)
         }
         switch action {
         case .clearCache:
@@ -63,15 +71,19 @@ public enum AppActionPlanner {
 
     /// The bundle first, then every matched leftover, largest first.
     public static func uninstallCandidates(for app: InstalledApp) -> [AppFolder] {
-        let leftovers = app.folders
-            .filter { folder in
-                // A container's caches are removed with the container; don't list them twice.
-                folder.location != .containerCaches
-                    || !app.folders.contains { $0.location == .container && folder.path.hasPrefix($0.path + "/") }
+        // A container's caches are removed with the container, so they aren't listed twice. The scanner
+        // sizes the container without them, so their bytes are added to its row here.
+        var leftovers = app.folders.filter { $0.location != .containerCaches }
+        for caches in app.folders where caches.location == .containerCaches {
+            if let index = leftovers.firstIndex(where: { $0.location == .container && caches.path.hasPrefix($0.path + "/") }) {
+                leftovers[index].bytes += caches.bytes
+            } else {
+                leftovers.append(caches)
             }
-            .sorted { lhs, rhs in
-                lhs.bytes != rhs.bytes ? lhs.bytes > rhs.bytes : lhs.path < rhs.path
-            }
+        }
+        leftovers.sort { lhs, rhs in
+            lhs.bytes != rhs.bytes ? lhs.bytes > rhs.bytes : lhs.path < rhs.path
+        }
         return [app.bundleFolder] + leftovers
     }
 

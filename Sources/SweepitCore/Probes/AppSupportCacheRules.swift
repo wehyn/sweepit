@@ -115,9 +115,11 @@ public enum AppSupportCacheRules {
     /// `true` when `normalizedPath` is already owned by a dedicated built-in probe (e.g. `discord-cache`).
     public static func isDedicatedProbePath(_ normalizedPath: String, environment: ProbeEnvironment) -> Bool {
         let appSupport = PathValidator.normalize(environment.homePath("Library/Application Support"))
+        let path = normalizedPath.lowercased()
         for relative in dedicatedProbeExcludedRelativePaths {
-            let excluded = PathValidator.normalize(POSIXWalk.childPath(appSupport, relative))
-            if normalizedPath == excluded || normalizedPath.hasPrefix(excluded + "/") {
+            // `Discord/Cache` is the same folder on a case-insensitive volume.
+            let excluded = PathValidator.normalize(POSIXWalk.childPath(appSupport, relative)).lowercased()
+            if path == excluded || path.hasPrefix(excluded + "/") {
                 return true
             }
         }
@@ -136,12 +138,19 @@ public enum AppSupportCacheRules {
         isRemovable(path, tier: .review, environment: environment)
     }
 
-    /// Walks `~/Library/Application Support` looking for matched directories of `tier`.
-    /// Never follows symlinks, never crosses volumes, never enters hidden or excluded folders,
-    /// and prunes descent whenever a Safe cache or `Service Worker` folder is encountered.
+    /// `findMatchedDirectories(in:)` limited to `tier`.
     public static func findMatchedDirectories(
         in environment: ProbeEnvironment,
         tier: Tier
+    ) throws -> [MatchedDirectory] {
+        try findMatchedDirectories(in: environment).filter { $0.tier == tier }
+    }
+
+    /// Walks `~/Library/Application Support` once, looking for matched directories of both tiers.
+    /// Never follows symlinks, never crosses volumes, never enters hidden or excluded folders,
+    /// and prunes descent whenever a Safe cache or `Service Worker` folder is encountered.
+    public static func findMatchedDirectories(
+        in environment: ProbeEnvironment
     ) throws -> [MatchedDirectory] {
         let home = PathValidator.normalize(environment.homeDirectory)
         let appSupport = PathValidator.normalize(environment.homePath("Library/Application Support"))
@@ -180,7 +189,7 @@ public enum AppSupportCacheRules {
 
                     let nextParts = relativeParts + [name]
                     if safeCacheDirectoryNames.contains(name) {
-                        if tier == .safe && !isDedicatedProbePath(childPath, environment: environment)
+                        if !isDedicatedProbePath(childPath, environment: environment)
                             && hasExpectedCacheLayout(childPath) {
                             matches.append(
                                 MatchedDirectory(
@@ -196,16 +205,14 @@ public enum AppSupportCacheRules {
                     }
 
                     if reviewCacheDirectoryNames.contains(name) {
-                        if tier == .review {
-                            matches.append(
-                                MatchedDirectory(
-                                    appFolderName: appName,
-                                    path: childPath,
-                                    relativePathBelowApp: nextParts.joined(separator: "/"),
-                                    tier: .review
-                                )
+                        matches.append(
+                            MatchedDirectory(
+                                appFolderName: appName,
+                                path: childPath,
+                                relativePathBelowApp: nextParts.joined(separator: "/"),
+                                tier: .review
                             )
-                        }
+                        )
                         // Prune descent (prevents double-counting Service Worker/CacheStorage, etc.).
                         return
                     }

@@ -20,7 +20,7 @@ public struct ScanEngine: Sendable {
     public func scanStream() -> AsyncStream<ScanSnapshot> {
         let probes = self.probes
         let walker = self.walker
-        let environment = self.environment
+        let environment = self.environment.startingScan()
 
         return AsyncStream { continuation in
             let task = Task {

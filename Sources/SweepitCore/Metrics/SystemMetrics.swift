@@ -307,6 +307,11 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
         self.thermal = thermal
         self.topProcesses = topProcesses
     }
+
+    /// `false` once the reading is too old to be shown as live: a few missed updates.
+    public func isRecent(now: Date) -> Bool {
+        now.timeIntervalSince(timestamp) < 5
+    }
 }
 
 /// Pure, deterministic math helpers for live metrics delta calculations and history management.

@@ -94,7 +94,7 @@ struct ProjectArtifactsProbeTests {
         defer { fixture.cleanup() }
         try fixture.project("Developer/idle", artifact: "node_modules", idleDays: 20)
         try fixture.project("Developer/active", artifact: "node_modules", idleDays: 3)
-        try fixture.project("Developer/borderline", artifact: "Pods", idleDays: 13)
+        try fixture.project("Developer/borderline", artifact: "Pods", guardFile: "Podfile", idleDays: 13)
 
         let item = try #require(await fixture.runProbe())
         #expect(item.id == ProjectArtifactsProbe.itemID)
@@ -136,7 +136,7 @@ struct ProjectArtifactsProbeTests {
         defer { fixture.cleanup() }
         try fixture.project("dev/.archive/old", artifact: "node_modules")
         try fixture.project("dev/swiftpkg", artifact: ".build", guardFile: "Package.swift")
-        try fixture.project("dev/android", artifact: ".gradle")
+        try fixture.project("dev/android", artifact: ".gradle", guardFile: "build.gradle")
 
         let paths = Set(try #require(await fixture.runProbe()).children.map(\.path))
         #expect(paths == [fixture.path("dev/swiftpkg/.build"), fixture.path("dev/android/.gradle")])

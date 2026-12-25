@@ -116,7 +116,7 @@ extension AppModel {
     func toggleDiskNodeInClean(_ node: DiskTreeNode) {
         guard let match = diskReclaimMatch(for: node),
               let item = scanSnapshot.items.first(where: { $0.id == match.scanItemID }),
-              item.isSelectable
+              item.isSelectable, !item.isSelectedOnlyByHand
         else { return }
         if let childID = match.childID {
             if let child = item.children.first(where: { $0.id == childID }) {

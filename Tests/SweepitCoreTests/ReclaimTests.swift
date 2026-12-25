@@ -292,8 +292,9 @@ struct ReclaimEngineTests {
         let env = fixture.environment(now: now)
         let scanEngine = ScanEngine(probes: BuiltInProbes.all(), walker: DirectoryWalker(), environment: env)
         let snapshot = await scanEngine.scan()
-        let safeItems = snapshot.items(for: .safe)
-        #expect(safeItems.count == 4)
+        // The Trash is Review, but it is emptied for good like the Safe items, even with `trashReviewItems` on.
+        let permanentItems = snapshot.items(for: .safe) + snapshot.items.filter(\.isTrash)
+        #expect(permanentItems.count == 4)
 
         let trashedPaths = LockedBox<[String]>([])
         let logStore = OperationLogStore(fileURL: fixture.logFile)
@@ -305,13 +306,13 @@ struct ReclaimEngineTests {
         )
 
         let summary = await reclaimEngine.reclaim(
-            items: safeItems,
+            items: permanentItems,
             options: ReclaimOptions(trashReviewItems: true, skipRunningApps: true)
         )
 
         #expect(summary.totalBytesFreed > 0)
         #expect(summary.failedCount == 0)
-        #expect(summary.trashedCount == 0) // Safe items are deleted directly, never trashed
+        #expect(summary.trashedCount == 0) // Deleted directly, never trashed
         #expect(trashedPaths.withLock { $0.isEmpty })
 
         // Contents removed
@@ -428,7 +429,8 @@ struct ReclaimEngineTests {
         )
 
         #expect(summary.skippedCount == 2)
-        #expect(summary.deletedCount == 2)
+        #expect(summary.deletedCount == 1) // Homebrew
+        #expect(summary.trashedCount == 1) // ms-playwright is a large download, so Review
         #expect(summary.failedCount == 0)
 
         // Running apps' caches remain untouched
@@ -510,9 +512,19 @@ struct ReclaimEngineTests {
         let sysImage = try fixture.writeSystem("Library/Developer/CoreSimulator/Images/iOS18.dmg", bytes: 32_768, modifiedAt: now)
         let userDevice = try fixture.writeHome("Library/Developer/CoreSimulator/Devices/UUID-1/data.bin", bytes: 16_384, modifiedAt: now)
 
-        let snapshot = await ScanEngine(probes: [SimulatorRuntimesProbe()], environment: env).scan()
-        #expect(snapshot.items.count == 1)
-        #expect(snapshot.items[0].requiresAdmin == true)
+        // Single image files, never the Images folder itself.
+        let simulators = ScanItem(
+            id: "simulator-runtimes",
+            title: "Simulator runtimes",
+            subtitle: "",
+            risk: .review,
+            category: .developer,
+            bytes: 49_152,
+            itemCount: 2,
+            targetPaths: [sysImage.path, env.homePath("Library/Developer/CoreSimulator/Devices")],
+            iconHint: .xcode,
+            requiresAdmin: true
+        )
 
         // 1) User cancels admin authorization -> system images skipped cleanly, user devices still trashed!
         let cancelledEngine = ReclaimEngine(
@@ -524,7 +536,7 @@ struct ReclaimEngineTests {
         )
 
         let cancelSummary = await cancelledEngine.reclaim(
-            items: snapshot.items,
+            items: [simulators],
             options: ReclaimOptions(trashReviewItems: true)
         )
 
@@ -553,8 +565,7 @@ struct ReclaimEngineTests {
             }
         )
 
-        let snapshot2 = await ScanEngine(probes: [SimulatorRuntimesProbe()], environment: env).scan()
-        let approvedSummary = await approvedEngine.reclaim(items: snapshot2.items)
+        let approvedSummary = await approvedEngine.reclaim(items: [simulators])
 
         #expect(approvedSummary.deletedCount == 1)
         #expect(approvedSummary.totalBytesFreed > 0)
@@ -728,6 +739,8 @@ struct ReclaimEngineTests {
         #expect(summary.trashedCount == 1)
         #expect((16_384..<32_768).contains(summary.totalBytesFreed))
         #expect(try logStore.loadRecent().first?.totalBytesFreed == summary.totalBytesFreed)
+        // The two entries left behind show up as stopped.
+        #expect(summary.outcomes.map(\.reason) == [nil, "Cancelled"])
     }
 
     @Test("Emptying the Trash in the same run never deletes items that run moved there")
@@ -841,5 +854,56 @@ struct OperationLogStoreTests {
         // Clear log
         try reloadedStore.clear()
         #expect(try reloadedStore.loadRecent().isEmpty)
+    }
+
+    @Test("Reading a few runs takes the last lines of the log, newest first, whatever their dates")
+    func loadsOnlyTheLastRuns() throws {
+        let fixture = try TempFixture()
+        defer { fixture.cleanup() }
+
+        let store = OperationLogStore(fileURL: fixture.logFile)
+        // The clock was set back after the first run.
+        let runs = [900.0, 100, 200].map {
+            ReclaimRunSummary(
+                startedAt: Date(timeIntervalSince1970: $0), finishedAt: Date(timeIntervalSince1970: $0), outcomes: []
+            )
+        }
+        for run in runs { try store.append(run) }
+        let handle = try FileHandle(forWritingTo: fixture.logFile)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\n{\"cut off".utf8))
+        try handle.close()
+
+        #expect(try store.loadRecent(limit: 2).map(\.id) == [runs[2].id, runs[1].id])
+        #expect(try store.loadRecent(limit: 0).map(\.id) == [runs[0].id, runs[2].id, runs[1].id])
+        #expect(try store.loadRecent().count == 3)
+    }
+
+    @Test("Totals never count the same bytes as both freed and in the Trash")
+    func totalsSeparateFreedFromTrash() {
+        func run(_ time: TimeInterval, _ outcomes: [(String, ReclaimDisposition, Int64)]) -> ReclaimRunSummary {
+            ReclaimRunSummary(
+                startedAt: Date(timeIntervalSince1970: time),
+                finishedAt: Date(timeIntervalSince1970: time),
+                outcomes: outcomes.map {
+                    ReclaimTargetOutcome(
+                        itemID: $0.0, itemTitle: "", path: "/", risk: .review, disposition: $0.1, bytesFreed: $0.2
+                    )
+                }
+            )
+        }
+        let trash = ScanItem.trashItemID
+        let moved = run(1, [("a", .trashed, 500), ("b", .deleted, 30)])
+        #expect(ReclaimTotals(runs: [moved]).bytesFreedNow == 30)
+        #expect(ReclaimTotals(runs: [moved]).bytesStillInTrash == 500)
+
+        // Newest first, as `loadRecent` returns them. The second run also trashes something new.
+        let emptied = run(2, [(trash, .deleted, 500), ("c", .trashed, 70)])
+        #expect(ReclaimTotals(runs: [emptied, moved]).bytesFreedNow == 530)
+        #expect(ReclaimTotals(runs: [emptied, moved]).bytesStillInTrash == 70)
+
+        // Only part of the Trash could be emptied.
+        let partly = run(2, [(trash, .deleted, 200), (trash, .failed, 0)])
+        #expect(ReclaimTotals(runs: [moved, partly]).bytesStillInTrash == 300)
     }
 }

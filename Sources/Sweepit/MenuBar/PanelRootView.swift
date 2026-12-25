@@ -31,7 +31,15 @@ struct PanelRootView: View {
         .onPreferenceChange(ToolbarTitleKey.self) { title in
             Task { @MainActor in scrolledTitle = title }
         }
-        .sheet(isPresented: $model.isShowingCleanConfirmation) { cleanConfirmation }
+        .sheet(item: $model.cleanPlan) { plan in
+            CleanConfirmationSheet(
+                plan: plan,
+                isCleaning: model.isCleaning,
+                progress: model.cleanProgress,
+                onCancel: { model.discardCleanPlan() },
+                onConfirm: { model.executeClean(plan) }
+            )
+        }
         .sheet(item: pendingAppAction) { pending in
             AppActionConfirmation(model: model, pending: pending)
                 .interactiveDismissDisabled(model.isCleaning)
@@ -126,18 +134,6 @@ struct PanelRootView: View {
     }
 
     // MARK: - Dialogs
-
-    private var cleanConfirmation: some View {
-        CleanConfirmationSheet(
-            items: model.selectedItems,
-            trashReviewItems: model.trashReviewItems,
-            runningAppConflicts: model.runningAppConflicts,
-            isCleaning: model.isCleaning,
-            progress: model.cleanProgress,
-            onCancel: { model.isShowingCleanConfirmation = false },
-            onConfirm: { model.executeClean() }
-        )
-    }
 
     private var pendingAppAction: Binding<PendingAppAction?> {
         Binding(get: { model.apps.pendingAction }, set: { if $0 == nil { model.cancelPendingAppAction() } })

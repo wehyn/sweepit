@@ -13,10 +13,15 @@ enum POSIXWalk {
         }
     }
 
-    /// Allocated on-disk size (`st_blocks` is in 512-byte units on Darwin), falling back to logical size.
+    /// Allocated on-disk size (`st_blocks` is in 512-byte units on Darwin).
+    /// Never falls back to `st_size`: sparse files and iCloud placeholders really do use 0 blocks.
     static func allocatedBytes(from st: stat) -> Int64 {
-        let blocksBytes = Int64(st.st_blocks) * 512
-        return blocksBytes > 0 ? blocksBytes : max(0, st.st_size)
+        max(0, Int64(st.st_blocks) * 512)
+    }
+
+    /// Whether an entry lives on a different volume (mounted disk image, network share) than the walk's root.
+    static func isOnOtherVolume(_ st: stat, rootDevice: dev_t) -> Bool {
+        st.st_dev != rootDevice
     }
 
     /// `lstat` that never follows symlinks. Returns the `errno` on failure.

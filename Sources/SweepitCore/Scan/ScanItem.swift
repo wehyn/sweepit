@@ -55,6 +55,9 @@ public struct ScanChildItem: Identifiable, Hashable, Sendable {
 
 /// A single cleanable or informational storage finding produced by a probe.
 public struct ScanItem: Identifiable, Hashable, Sendable {
+    /// ID of the item `TrashProbe` reports for `~/.Trash`.
+    public static let trashItemID = "user-trash"
+
     public let id: String
     public let title: String
     public let subtitle: String
@@ -109,6 +112,23 @@ public struct ScanItem: Identifiable, Hashable, Sendable {
 
     public var isSelectable: Bool {
         risk != .manual && bytes > 0
+    }
+
+    /// `true` for the user's Trash itself.
+    public var isTrash: Bool {
+        id == Self.trashItemID
+    }
+
+    /// Whether cleaning this item moves it to the Trash instead of deleting it for good.
+    /// Shared by `ReclaimEngine` and the UI. Admin removals and emptying the Trash are always permanent.
+    public func movesToTrash(trashReviewItems: Bool) -> Bool {
+        guard !isTrash, !requiresAdmin else { return false }
+        return risk == .review && (trashReviewItems || alwaysMovesToTrash)
+    }
+
+    /// `true` when bulk selection must skip this item, so only the user can pick it.
+    public var isSelectedOnlyByHand: Bool {
+        isTrash
     }
 }
 

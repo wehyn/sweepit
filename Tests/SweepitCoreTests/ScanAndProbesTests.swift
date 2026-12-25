@@ -171,7 +171,8 @@ struct ProbesAndScanEngineTests {
         #expect(byID["homebrew-cache"]?.risk == .safe)
         #expect(byID["chrome-cache"]?.risk == .safe)
         #expect(byID["other-user-caches"]?.risk == .safe)
-        #expect(byID["user-trash"]?.risk == .safe)
+        #expect(byID["user-trash"]?.risk == .review)
+        #expect(byID[OtherUserCachesProbe.downloadsItemID]?.risk == .review)
         #expect(byID["user-logs"]?.risk == .safe)
         #expect(byID["downloads-installers"]?.risk == .review)
         #expect(byID["ios-backups"]?.risk == .review)
@@ -179,11 +180,12 @@ struct ProbesAndScanEngineTests {
 
         // Verify OtherUserCachesProbe excluded Homebrew, Chrome, and CloudKit, and produced sorted per-app children
         let otherCaches = try #require(byID["other-user-caches"])
-        #expect(otherCaches.children.count == 2)
+        #expect(otherCaches.children.count == 1)
         #expect(otherCaches.children[0].bundleIdentifierHint == "com.microsoft.VSCode.ShipIt")
         #expect(otherCaches.children[0].title == "VSCode ShipIt")
-        #expect(otherCaches.children[1].title == "ms-playwright")
-        #expect(otherCaches.children[1].bundleIdentifierHint == nil)
+        let downloads = try #require(byID[OtherUserCachesProbe.downloadsItemID])
+        #expect(downloads.children.map(\.title) == ["ms-playwright"])
+        #expect(downloads.children[0].bundleIdentifierHint == nil)
         #expect(otherCaches.bytes == otherCaches.children.reduce(0) { $0 + $1.bytes })
 
         // Verify OldUserLogsProbe only matched the 10-day-old log, not today's log

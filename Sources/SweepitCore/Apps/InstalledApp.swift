@@ -149,13 +149,17 @@ public struct AppInventorySnapshot: Equatable, Sendable {
             removed[PathValidator.normalize(outcome.path), default: 0] += outcome.bytesFreed
         }
         guard !removed.isEmpty else { return self }
+        // Something is left at these paths, so they stay listed with what remains.
+        let partlyRemoved = Set(summary.outcomes.filter { $0.disposition == .failed }.map { PathValidator.normalize($0.path) })
 
         let updated = apps.compactMap { app -> InstalledApp? in
-            if removed[PathValidator.normalize(app.bundlePath)] != nil { return nil }
+            let bundlePath = PathValidator.normalize(app.bundlePath)
+            if removed[bundlePath] != nil, !partlyRemoved.contains(bundlePath) { return nil }
             var copy = app
             copy.folders = app.folders.compactMap { folder in
-                guard let freed = removed[PathValidator.normalize(folder.path)] else { return folder }
-                guard folder.location == .containerCaches else { return nil }
+                let path = PathValidator.normalize(folder.path)
+                guard let freed = removed[path] else { return folder }
+                guard folder.location == .containerCaches || partlyRemoved.contains(path) else { return nil }
                 var cleared = folder
                 cleared.bytes = max(0, folder.bytes - freed)
                 return cleared

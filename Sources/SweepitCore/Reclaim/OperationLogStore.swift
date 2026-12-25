@@ -101,6 +101,34 @@ public struct ReclaimRunSummary: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+/// What a list of runs achieved. The two numbers must never be added together: emptying the Trash
+/// frees the same bytes that an earlier run moved there.
+public struct ReclaimTotals: Equatable, Sendable {
+    /// Space that became available, including from emptying the Trash.
+    public let bytesFreedNow: Int64
+    /// Moved to the Trash and not emptied by a later run. Emptying it in Finder is not logged.
+    public let bytesStillInTrash: Int64
+
+    /// `runs` may be in any order.
+    public init(runs: [ReclaimRunSummary]) {
+        var freed: Int64 = 0
+        var inTrash: Int64 = 0
+        for run in runs.sorted(by: { $0.startedAt < $1.startedAt }) {
+            freed += run.bytesFreedNow
+            // A run empties the Trash before it moves anything there.
+            let trashOutcomes = run.outcomes.filter { $0.itemID == ScanItem.trashItemID }
+            let emptied = trashOutcomes.filter { $0.disposition == .deleted }
+            if !emptied.isEmpty {
+                let emptiedFully = emptied.count == trashOutcomes.count
+                inTrash = emptiedFully ? 0 : max(0, inTrash - emptied.reduce(0) { $0 + $1.bytesFreed })
+            }
+            inTrash += run.bytesMovedToTrash
+        }
+        bytesFreedNow = freed
+        bytesStillInTrash = inTrash
+    }
+}
+
 /// Persists Sweepit clean runs as newline-delimited JSON (`operations.jsonl`).
 public final class OperationLogStore: @unchecked Sendable {
     public let fileURL: URL
@@ -143,7 +171,7 @@ public final class OperationLogStore: @unchecked Sendable {
         }
     }
 
-    /// Loads persisted clean runs ordered newest-first, ignoring blank or malformed lines.
+    /// Loads persisted clean runs ordered newest-first (all of them when `limit` is 0), ignoring blank or malformed lines.
     public func loadRecent(limit: Int = 100) throws -> [ReclaimRunSummary] {
         lock.lock()
         defer { lock.unlock() }
@@ -152,26 +180,22 @@ public final class OperationLogStore: @unchecked Sendable {
             return []
         }
 
-        let data = try Data(contentsOf: fileURL)
-        guard !data.isEmpty else { return [] }
-
+        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let decoder = Self.makeDecoder()
-        let lines = data.split(separator: 0x0A)
         var records: [ReclaimRunSummary] = []
-        records.reserveCapacity(lines.count)
 
-        for slice in lines {
-            guard !slice.isEmpty else { continue }
-            if let record = try? decoder.decode(ReclaimRunSummary.self, from: Data(slice)) {
+        // Runs are appended in time order, so read back from the end and stop at `limit`.
+        var end = data.endIndex
+        while end > data.startIndex, limit <= 0 || records.count < limit {
+            let newline = data[..<end].lastIndex(of: 0x0A)
+            let line = data[(newline.map { $0 + 1 } ?? data.startIndex)..<end]
+            if !line.isEmpty, let record = try? decoder.decode(ReclaimRunSummary.self, from: Data(line)) {
                 records.append(record)
             }
+            end = newline ?? data.startIndex
         }
 
-        records.sort { $0.startedAt > $1.startedAt }
-        if limit > 0 && records.count > limit {
-            return Array(records.prefix(limit))
-        }
-        return records
+        return records.sorted { $0.startedAt > $1.startedAt }
     }
 
     /// Removes the log file if it exists.

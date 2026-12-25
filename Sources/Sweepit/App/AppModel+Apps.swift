@@ -27,19 +27,25 @@ final class AppsTabState {
     var totalCount = 0
     var expandedAppIDs: Set<String> = []
     var runningBundleIDs: Set<String> = []
+    var runningExecutablePaths: [String] = []
     var pendingAction: PendingAppAction?
     /// Leftover paths the user unticked in the uninstall preview.
     var deselectedPaths: Set<String> = []
     var lastResult: AppActionResult?
 
     let scanner: AppInventoryScanner
+    let executablePathsProvider: @Sendable () -> [String]
     @ObservationIgnored var scanTask: Task<Void, Never>?
     @ObservationIgnored var actionTask: Task<Void, Never>?
     /// Actions finished while a scan was running; re-applied to that scan's later snapshots.
     @ObservationIgnored var summariesDuringScan: [ReclaimRunSummary] = []
 
-    init(scanner: AppInventoryScanner) {
+    init(
+        scanner: AppInventoryScanner,
+        executablePathsProvider: @escaping @Sendable () -> [String] = PathsInUse.liveExecutablePaths
+    ) {
         self.scanner = scanner
+        self.executablePathsProvider = executablePathsProvider
     }
 }
 
@@ -85,6 +91,8 @@ extension AppModel {
 
     func refreshRunningApps() {
         apps.runningBundleIDs = runningBundleIDsProvider()
+        // Takes a few milliseconds, so it can run on the main actor.
+        apps.runningExecutablePaths = apps.executablePathsProvider()
     }
 
     func isAppExpanded(_ app: InstalledApp) -> Bool {
@@ -111,6 +119,7 @@ extension AppModel {
             for: action,
             app: app,
             runningBundleIDs: apps.runningBundleIDs,
+            runningExecutablePaths: apps.runningExecutablePaths,
             detector: reclaimEngine.runningAppDetector
         )
     }
@@ -167,14 +176,7 @@ extension AppModel {
             return
         }
 
-        isCleaning = true
-        cleanProgress = ReclaimProgress(
-            completedTargets: 0,
-            totalTargets: max(1, item.children.count),
-            currentItemTitle: item.title,
-            bytesFreedSoFar: 0
-        )
-
+        let onProgress = beginCleaning(firstTitle: item.title, targetCount: item.children.count)
         let validator = AppActionPlanner.validator(for: item, environment: reclaimEngine.environment)
         let engine = reclaimEngine.replacingPathValidator(validator)
         let expectedKinds = AppActionPlanner.expectedKinds(for: item, app: pending.app)
@@ -185,15 +187,9 @@ extension AppModel {
                 items: [item],
                 options: options,
                 expectedKindsByPath: expectedKinds,
-                onProgress: { [weak self] progress in
-                    Task { @MainActor [weak self] in
-                        self?.cleanProgress = progress
-                    }
-                }
+                onProgress: onProgress
             )
             guard let self else { return }
-            self.isCleaning = false
-            self.cleanProgress = nil
             self.apps.pendingAction = nil
             self.apps.snapshot = self.apps.snapshot?.applying(summary)
             if self.apps.isScanning {
@@ -204,9 +200,8 @@ extension AppModel {
                 appName: pending.app.displayName,
                 summary: summary
             )
-            self.reloadOperationHistory()
-            // Clean tab totals include app caches, so refresh them too.
-            self.refreshStatus()
+            // Also rescans, because the Clean totals include app caches.
+            self.finishCleaning()
         }
     }
 

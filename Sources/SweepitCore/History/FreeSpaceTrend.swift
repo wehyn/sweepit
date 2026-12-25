@@ -8,7 +8,8 @@ public struct FreeSpaceTrend: Equatable, Sendable {
         public var id: Date { date }
     }
 
-    /// A past clean run placed on the line at its finish time.
+    /// A past clean run placed on the line at its finish time. Runs that only moved items to the Trash
+    /// freed nothing yet, so they have no marker.
     public struct CleanMarker: Equatable, Sendable, Identifiable {
         public let id: UUID
         public let date: Date
@@ -64,14 +65,14 @@ public struct FreeSpaceTrend: Equatable, Sendable {
         }
 
         let markers: [CleanMarker] = cleanRuns
-            .filter { $0.totalBytesFreed > 0 && $0.finishedAt >= first.date && $0.finishedAt <= now }
+            .filter { $0.bytesFreedNow > 0 && $0.finishedAt >= first.date && $0.finishedAt <= now }
             .sorted { $0.finishedAt < $1.finishedAt }
             .map { run in
                 CleanMarker(
                     id: run.id,
                     date: run.finishedAt,
                     freeBytes: interpolatedFree(at: run.finishedAt, points: points),
-                    bytesFreed: run.totalBytesFreed
+                    bytesFreed: run.bytesFreedNow
                 )
             }
 

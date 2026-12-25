@@ -13,6 +13,50 @@ public enum UserCacheRules {
         "Google/Chrome Canary": "com.google.Chrome.canary"
     ]
 
+    /// Vendor folders that hold caches of several apps, by lowercased name, and the bundle ID prefix of those
+    /// apps. Any of them running protects the folder.
+    private static let vendorBundleIDPrefixes: [String: String] = [
+        "google": "com.google",
+        "microsoft": "com.microsoft",
+        "mozilla": "org.mozilla",
+        "bravesoftware": "com.brave",
+        "adobe": "com.adobe"
+    ]
+
+    /// Caches of macOS services whose folder name is not a `com.apple.` ID.
+    private static let systemServiceFolders: Set<String> = ["geoservices", "familycircle", "familycircled", "gamekit"]
+
+    /// `true` for caches of macOS itself. Its services never count as running apps, so nothing could tell that
+    /// one is using its cache. Caches of Apple apps (`isInstalledApp`) are fine: those do show up when running.
+    static func belongsToSystem(_ folderName: String, isInstalledApp: (String) -> Bool) -> Bool {
+        let name = folderName.lowercased()
+        if systemServiceFolders.contains(name) { return true }
+        return name.hasPrefix("com.apple.") && !isInstalledApp(name)
+    }
+
+    /// Lowercased bundle IDs of the apps that come with macOS (Music, Photos…).
+    static func systemAppBundleIDs(environment: ProbeEnvironment) -> Set<String> {
+        let scanner = AppInventoryScanner(environment: environment)
+        return Set(["System/Applications", "System/Applications/Utilities"]
+            .flatMap { scanner.bundleIDs(inFolder: environment.systemPath($0)) }
+            .map { $0.lowercased() })
+    }
+
+    /// Bundle IDs (or prefixes of them) and app names that may own the cache at `path`, judged by its folder
+    /// name alone. `nil` outside `~/Library/Caches`.
+    static func possibleOwners(ofCacheAt path: String) -> (bundleIDs: [String], names: [String])? {
+        guard let marker = path.range(of: "/Library/Caches/") else { return nil }
+        let parts = path[marker.upperBound...].split(separator: "/").map(String.init)
+        guard let first = parts.first, let folder = parts.last else { return nil }
+        if let known = vendorBundleIDs[parts.joined(separator: "/")] { return ([known], [folder]) }
+
+        let alias = AppSupportAppResolver.alias(forFolderName: folder)
+        var bundleIDs = alias?.bundleIDs ?? []
+        if folder.contains(".") { bundleIDs.append(folder) }
+        if let prefix = vendorBundleIDPrefixes[first.lowercased()] { bundleIDs.append(prefix) }
+        return (bundleIDs, [folder] + (alias.map { [$0.displayName] } ?? []))
+    }
+
     static func bundleID(forRelativePath relative: String) -> String? {
         vendorBundleIDs[relative]
     }

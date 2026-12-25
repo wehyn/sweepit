@@ -45,14 +45,19 @@ public enum KnownCleanupRules {
     /// An unregistered editor extension folder must be untouched this long to count as abandoned.
     static let abandonedInstallAge: TimeInterval = 7 * 86_400
 
-    public static func targets(for kind: KnownCleanupKind, environment: ProbeEnvironment) -> [KnownCleanupTarget] {
+    /// - Parameter appResolver: reused when given, so a scan reads the installed apps only once.
+    public static func targets(
+        for kind: KnownCleanupKind,
+        environment: ProbeEnvironment,
+        appResolver: AppSupportAppResolver? = nil
+    ) -> [KnownCleanupTarget] {
         switch kind {
         case .editorExtensionDownloads: editorExtensionDownloads(environment)
         case .abandonedEditorInstalls: abandonedEditorInstalls(environment)
         case .googleUpdaterDownloads: googleUpdaterDownloads(environment)
         case .oldClaudeCodeVersions: oldClaudeCodeVersions(environment)
         case .graphicsCaches: graphicsCaches(environment)
-        case .staleAppUpdates: staleAppUpdates(environment)
+        case .staleAppUpdates: staleAppUpdates(environment, appResolver)
         case .nvmDownloads: nvmDownloads(environment)
         case .browserSiteCaches: browserSiteCaches(environment)
         case .unusedNodeVersions: unusedNodeVersions(environment)
@@ -118,13 +123,16 @@ public enum KnownCleanupRules {
     }
 
     /// electron-updater downloads (`<name>-updater/pending`) older than the installed app.
-    private static func staleAppUpdates(_ environment: ProbeEnvironment) -> [KnownCleanupTarget] {
+    private static func staleAppUpdates(
+        _ environment: ProbeEnvironment,
+        _ appResolver: AppSupportAppResolver?
+    ) -> [KnownCleanupTarget] {
         let root = environment.homePath("Library/Application Support/Caches")
         guard isRealDirectory(root, environment) else { return [] }
         let folders = entries(of: root).filter { $0.hasSuffix("-updater") && !$0.hasPrefix(".") }
         guard !folders.isEmpty else { return [] }
 
-        let resolver = AppSupportAppResolver(environment: environment)
+        let resolver = appResolver ?? AppSupportAppResolver(environment: environment)
         return folders.compactMap { folder in
             let pending = "\(root)/\(folder)/pending"
             let app = resolver.resolve(folderName: String(folder.dropLast("-updater".count)))
@@ -295,7 +303,8 @@ public struct KnownCleanupProbe: StorageProbe {
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         var children: [ScanChildItem] = []
         var permissionErrors = 0
-        for target in KnownCleanupRules.targets(for: kind, environment: environment) {
+        let appResolver = kind == .staleAppUpdates ? await environment.appResolver() : nil
+        for target in KnownCleanupRules.targets(for: kind, environment: environment, appResolver: appResolver) {
             try Task.checkCancellation()
             let summary = try walker.measure(at: target.path)
             permissionErrors += summary.permissionErrorCount
