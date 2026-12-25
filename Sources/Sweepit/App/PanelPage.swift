@@ -19,7 +19,7 @@ extension AppModel {
 
     /// A dialog covers the page, so page shortcuts must not act underneath it.
     var isShowingDialog: Bool {
-        isShowingCleanConfirmation || apps.pendingAction != nil || appUsage.quitter.pendingForceQuit != nil
+        cleanPlan != nil || apps.pendingAction != nil || appUsage.quitter.pendingForceQuit != nil
     }
 
     /// Pages where the floating Clean bar is shown.
@@ -54,7 +54,10 @@ extension AppModel {
         updateAppUsagePolling()
         startDiskMapScanIfNeeded()
         startAppsInventoryIfNeeded()
-        if page == .settings { fetchOneShotLivePreviewIfNeeded() }
+        if page == .settings {
+            fetchOneShotLivePreviewIfNeeded()
+            loadDefaultProjectRoots()
+        }
         if page == .activity { reloadOperationHistory() }
     }
 }

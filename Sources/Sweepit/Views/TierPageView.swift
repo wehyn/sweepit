@@ -32,15 +32,30 @@ struct TierPageView: View {
         case .safe:
             return "Deleted for good. The space is free right away."
         case .review:
-            if model.trashReviewItems {
-                let adminNote = items.contains(where: \.requiresAdmin) ? " System files with a lock are deleted for good." : ""
-                return "Goes to the Trash. Empty it to free the space." + adminNote
-            }
-            let trashNote = items.contains(where: \.alwaysMovesToTrash) ? " Some items still go to the Trash." : ""
-            return "Deleted for good, because Move to Trash is off in Settings." + trashNote
+            return reviewSubtitle(for: items)
         case .manual:
             return "Sweepit won't touch these. Clean them up in their own app or in macOS."
         }
+    }
+
+    private func reviewSubtitle(for items: [ScanItem]) -> String {
+        let outlook = items.removalOutlook(trashReviewItems: model.trashReviewItems)
+        guard model.trashReviewItems else {
+            return switch outlook {
+            case .allToTrash: "Goes to the Trash, even though Move to Trash is off in Settings."
+            case .mixed: "Deleted for good, because Move to Trash is off in Settings. Some items still go to the Trash."
+            case .allForGood: "Deleted for good, because Move to Trash is off in Settings."
+            }
+        }
+        // Everything here that is deleted for good is either locked or the Trash itself.
+        let exception = switch (items.contains(where: \.isTrash), items.contains(where: \.requiresAdmin)) {
+        case (true, true): "What's already in the Trash and items with a lock are deleted for good."
+        case (true, false): "What's already in the Trash is deleted for good."
+        case (false, true): "Items with a lock are deleted for good."
+        case (false, false): ""
+        }
+        guard outlook != .allForGood else { return exception }
+        return "Goes to the Trash. Empty it to free the space. \(exception)".trimmingCharacters(in: .whitespaces)
     }
 
     private func selectionCaption(for items: [ScanItem]) -> some View {
@@ -54,7 +69,8 @@ struct TierPageView: View {
                 model.toggleAll(in: tier)
             }
             .buttonStyle(.link)
-            .disabled(selectable.isEmpty)
+            .disabled(!model.canToggleAll(in: tier))
+            .help(items.contains(where: \.isSelectedOnlyByHand) ? "Select All leaves the Trash for you to tick" : "")
         }
     }
 

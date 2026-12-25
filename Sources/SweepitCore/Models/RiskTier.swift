@@ -4,7 +4,7 @@ import Foundation
 public enum RiskTier: String, Codable, Sendable, CaseIterable, Comparable {
     /// Regenerates automatically (caches, old logs, build intermediates).
     case safe
-    /// Costs something to get back (re-downloads, simulator runtimes, old backups).
+    /// Costs something to get back (re-downloads, simulator runtimes, old backups), or cannot be got back (the Trash).
     case review
     /// Managed by macOS or the user; Sweepit displays it for awareness only.
     case manual
@@ -22,14 +22,6 @@ public enum RiskTier: String, Codable, Sendable, CaseIterable, Comparable {
         case .safe: "Safe to clear"
         case .review: "Review first"
         case .manual: "Managed by macOS"
-        }
-    }
-
-    public var actionHint: String {
-        switch self {
-        case .safe: "Rebuilds automatically"
-        case .review: "Moves to Trash"
-        case .manual: "Not removed by Sweepit"
         }
     }
 

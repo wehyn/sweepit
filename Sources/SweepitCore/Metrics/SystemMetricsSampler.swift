@@ -2,6 +2,15 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// The clock and cumulative counters that rates are computed from, injectable for tests.
+struct MetricCounterReaders: Sendable {
+    var uptimeNanoseconds: @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+    var cpuTicks: @Sendable () -> CPUTicks? = { NativeMetricReaders.readCPUTicks() }
+    var networkBytes: @Sendable () -> (bytesIn: UInt64, bytesOut: UInt64) = { NativeMetricReaders.readNetworkBytes() }
+    var diskIOBytes: @Sendable () -> (read: UInt64, write: UInt64) = { NativeMetricReaders.readDiskIOBytes() }
+    var processTaskStats: @Sendable () -> [NativeMetricReaders.ProcessTaskRaw] = { NativeMetricReaders.readProcessTaskStats() }
+}
+
 /// Stateful native macOS system metrics sampler backed by Mach, Darwin, IOKit, and libproc APIs.
 /// Safe for concurrent use across tasks under Swift 6 strict concurrency.
 public final class SystemMetricsSampler: Sendable {
@@ -14,20 +23,31 @@ public final class SystemMetricsSampler: Sendable {
     }
 
     let topProcessLimit: Int
+    let readers: MetricCounterReaders
     private let state: Mutex<SamplerState>
 
-    public init(topProcessLimit: Int = 5) {
+    public convenience init(topProcessLimit: Int = 5) {
+        self.init(topProcessLimit: topProcessLimit, readers: MetricCounterReaders())
+    }
+
+    init(topProcessLimit: Int = 5, readers: MetricCounterReaders) {
         self.topProcessLimit = max(1, topProcessLimit)
+        self.readers = readers
         self.state = Mutex(SamplerState())
+    }
+
+    /// Returns a sampler with the same configuration and its own, still empty, baselines.
+    func isolatedCopy() -> SystemMetricsSampler {
+        SystemMetricsSampler(topProcessLimit: topProcessLimit, readers: readers)
     }
 
     /// Captures initial counter baselines so the next `sample()` call yields accurate deltas immediately.
     public func prime() {
-        let nowNanos = DispatchTime.now().uptimeNanoseconds
-        let cpuTicks = NativeMetricReaders.readCPUTicks()
-        let netBytes = NativeMetricReaders.readNetworkBytes()
-        let diskBytes = NativeMetricReaders.readDiskIOBytes()
-        let procTasks = NativeMetricReaders.readProcessTaskStats()
+        let nowNanos = readers.uptimeNanoseconds()
+        let cpuTicks = readers.cpuTicks()
+        let netBytes = readers.networkBytes()
+        let diskBytes = readers.diskIOBytes()
+        let procTasks = readers.processTaskStats()
 
         var procMap: [Int32: UInt64] = [:]
         procMap.reserveCapacity(procTasks.count)
@@ -47,16 +67,16 @@ public final class SystemMetricsSampler: Sendable {
     /// Samples all live system metrics and updates internal delta baselines.
     public func sample() -> SystemMetricsSnapshot {
         let nowDate = Date()
-        let nowNanos = DispatchTime.now().uptimeNanoseconds
+        let nowNanos = readers.uptimeNanoseconds()
 
-        let currentCPUTicks = NativeMetricReaders.readCPUTicks()
+        let currentCPUTicks = readers.cpuTicks()
         let loadAverages = NativeMetricReaders.readLoadAverages()
         let memory = NativeMetricReaders.readMemory()
-        let currentNet = NativeMetricReaders.readNetworkBytes()
-        let currentDisk = NativeMetricReaders.readDiskIOBytes()
+        let currentNet = readers.networkBytes()
+        let currentDisk = readers.diskIOBytes()
         let battery = NativeMetricReaders.readBattery()
         let thermal = ThermalLevel(processInfoState: ProcessInfo.processInfo.thermalState)
-        let currentProcs = NativeMetricReaders.readProcessTaskStats()
+        let currentProcs = readers.processTaskStats()
 
         var currentProcMap: [Int32: UInt64] = [:]
         currentProcMap.reserveCapacity(currentProcs.count)
@@ -237,7 +257,9 @@ public final class SystemMetricsSampler: Sendable {
     }
 }
 
-/// Actor-backed stream controller that produces periodic `SystemMetricsSnapshot` values with clean cancellation.
+/// Actor-backed stream controller that produces periodic metrics with clean cancellation.
+/// Every stream keeps its own baselines, so a cancelled producer that is still finishing a sample
+/// cannot overwrite the baselines of the stream that replaced it.
 public actor MetricsMonitor {
     private let sampler: SystemMetricsSampler
 
@@ -251,7 +273,7 @@ public actor MetricsMonitor {
         interval: Duration = .milliseconds(1500),
         initialWarmup: Duration = .milliseconds(250)
     ) -> AsyncStream<SystemMetricsSnapshot> {
-        let sampler = self.sampler
+        let sampler = self.sampler.isolatedCopy()
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let producer = Task.detached(priority: .utility) {
                 sampler.prime()
@@ -283,12 +305,48 @@ public actor MetricsMonitor {
         }
     }
 
+    /// Streams only the total CPU percentage (0...100), reading nothing but CPU ticks.
+    /// Meant for the menu bar while the panel is closed: the interval has a tolerance so macOS can coalesce wakeups.
+    public nonisolated func cpuPercents(
+        interval: Duration = .milliseconds(3000),
+        initialWarmup: Duration = .milliseconds(250)
+    ) -> AsyncStream<Double> {
+        let readTicks = self.sampler.readers.cpuTicks
+        let tolerance = min(.milliseconds(500), interval / 4)
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let producer = Task.detached(priority: .utility) {
+                var baseline = readTicks()
+                do {
+                    if initialWarmup > .zero {
+                        try await Task.sleep(for: initialWarmup)
+                    }
+                    while !Task.isCancelled {
+                        // A failed read or one with no elapsed ticks says nothing about load, so keep the baseline.
+                        if let current = readTicks(), current != baseline {
+                            if let previous = baseline {
+                                continuation.yield(MetricsMath.cpuPercentages(previous: previous, current: current).total)
+                            }
+                            baseline = current
+                        }
+                        try await Task.sleep(for: interval, tolerance: tolerance)
+                    }
+                } catch {
+                    // Cancelled while sleeping.
+                }
+                continuation.finish()
+            }
+
+            continuation.onTermination = { _ in
+                producer.cancel()
+            }
+        }
+    }
+
     /// Captures a single live delta snapshot using an isolated sampler so it never
     /// disturbs an active streaming session's delta baselines.
     public func sampleOnce(warmup: Duration = .milliseconds(200)) async -> SystemMetricsSnapshot {
-        let limit = self.sampler.topProcessLimit
+        let isolatedSampler = self.sampler.isolatedCopy()
         return await Task.detached(priority: .utility) {
-            let isolatedSampler = SystemMetricsSampler(topProcessLimit: limit)
             isolatedSampler.prime()
             if warmup > .zero {
                 try? await Task.sleep(for: warmup)

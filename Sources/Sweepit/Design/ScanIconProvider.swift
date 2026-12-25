@@ -7,6 +7,8 @@ import SwiftUI
 enum ScanIconProvider {
     private static var hintCache: [ScanIconHint: NSImage] = [:]
     private static var bundleIconCache: [String: NSImage] = [:]
+    /// Bundle IDs without an installed app, so rows don't look them up on every redraw.
+    private static var missingBundleIDs: Set<String> = []
     private static var bundleNameCache: [String: String] = [:]
     private static var fileIconCache: [String: NSImage] = [:]
 
@@ -25,16 +27,7 @@ enum ScanIconProvider {
     }
 
     static func image(for hint: ScanIconHint, bundleIdentifierHint: String? = nil) -> NSImage? {
-        if let bundleID = bundleIdentifierHint {
-            if let cached = bundleIconCache[bundleID] {
-                return cached
-            }
-            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-                let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-                bundleIconCache[bundleID] = icon
-                return icon
-            }
-        }
+        if let bundleID = bundleIdentifierHint, let icon = appIcon(bundleID: bundleID) { return icon }
         if let existing = hintCache[hint] {
             return existing
         }
@@ -47,17 +40,20 @@ enum ScanIconProvider {
 
     /// Resolves an installed app's icon for a bundle-ID cache folder, falling back to the path's icon.
     static func image(for child: ScanChildItem) -> NSImage {
-        if let bundleID = child.bundleIdentifierHint {
-            if let cached = bundleIconCache[bundleID] {
-                return cached
-            }
-            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-                let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-                bundleIconCache[bundleID] = icon
-                return icon
-            }
+        if let bundleID = child.bundleIdentifierHint, let icon = appIcon(bundleID: bundleID) { return icon }
+        return fileIcon(forPath: child.path)
+    }
+
+    private static func appIcon(bundleID: String) -> NSImage? {
+        if let cached = bundleIconCache[bundleID] { return cached }
+        guard !missingBundleIDs.contains(bundleID) else { return nil }
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            missingBundleIDs.insert(bundleID)
+            return nil
         }
-        return NSWorkspace.shared.icon(forFile: child.path)
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        bundleIconCache[bundleID] = icon
+        return icon
     }
 
     /// Resolves the friendly macOS app name when a cache folder's own name IS a bundle identifier

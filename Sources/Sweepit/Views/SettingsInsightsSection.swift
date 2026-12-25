@@ -41,7 +41,7 @@ struct SettingsInsightsSection: View {
     // MARK: - Projects
 
     private var projects: some View {
-        let defaults = model.existingDefaultProjectRoots
+        let defaults = model.insights.defaultProjectRoots ?? []
         let added = model.insights.projectFolders
         return Section("Projects") {
             ForEach(defaults, id: \.self) { path in
@@ -54,7 +54,7 @@ struct SettingsInsightsSection: View {
                 Button("Add Folder…") { model.addProjectFolder() }
             } label: {
                 SettingsLabel(
-                    title: defaults.isEmpty && added.isEmpty ? "No project folders found" : "Project folders",
+                    title: model.insights.defaultProjectRoots?.isEmpty == true && added.isEmpty ? "No project folders found" : "Project folders",
                     subtitle: model.insights.projectFolderMessage ?? "Sweepit looks here for old build folders.",
                     isWarning: model.insights.projectFolderMessage != nil
                 )

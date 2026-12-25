@@ -77,7 +77,7 @@ struct ScanItemRowView: View {
                             .font(.subheadline)
                             .foregroundStyle(SweepitColor.muted)
                             .accessibilityLabel("Needs your password")
-                            .help("macOS asks for your password to remove this")
+                            .help("macOS asks for your password, and this is deleted for good")
                     }
                 }
                 Text(partialText ?? item.subtitle)

@@ -54,6 +54,11 @@ public struct AppSupportAppResolver: Sendable {
         "postman": AliasEntry(bundleIDs: ["com.postmanlabs.mac"], displayName: "Postman"),
         "arc": AliasEntry(bundleIDs: ["company.thebrowser.Browser"], displayName: "Arc"),
         "dia": AliasEntry(bundleIDs: ["company.thebrowser.dia"], displayName: "Dia"),
+        "firefox": AliasEntry(
+            bundleIDs: ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"],
+            displayName: "Firefox"
+        ),
+        "zen": AliasEntry(bundleIDs: ["app.zen-browser.zen", "org.mozilla.com.zen.browser"], displayName: "Zen"),
         "bravesoftware": AliasEntry(bundleIDs: ["com.brave.Browser"], displayName: "Brave Browser"),
         "google": AliasEntry(bundleIDs: ["com.google.Chrome"], displayName: "Google Chrome"),
         "microsoft edge": AliasEntry(bundleIDs: ["com.microsoft.edgemac"], displayName: "Microsoft Edge"),
@@ -208,6 +213,16 @@ public struct AppSupportAppResolver: Sendable {
         }
 
         return ResolvedAppIdentity(displayName: folderName, bundleID: nil)
+    }
+
+    /// Bundle IDs and app name the alias table lists for `folderName`, whether or not the app is installed.
+    static func alias(forFolderName folderName: String) -> (bundleIDs: [String], displayName: String)? {
+        knownAliases[folderName.lowercased()].map { ($0.bundleIDs, $0.displayName) }
+    }
+
+    /// `true` when an app with exactly this bundle ID is in one of the Applications folders.
+    func isInstalled(bundleID: String) -> Bool {
+        byBundleID[bundleID.lowercased()] != nil
     }
 
     /// Strips non-alphanumeric separators for fuzzy folder-to-app matching (e.g. `"T3 Code"` -> `"t3code"`).

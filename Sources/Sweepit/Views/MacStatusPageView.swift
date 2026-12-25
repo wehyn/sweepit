@@ -7,13 +7,17 @@ struct MacStatusPageView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        PanelPageScaffold(title: "Mac status", subtitle: "Right now") {
+        PanelPageScaffold(title: "Mac status", subtitle: model.isLiveSnapshotStale ? "Updating…" : "Right now") {
             if let snapshot = model.liveSnapshot {
-                cpuCard(snapshot.cpu)
-                memoryCard(snapshot.memory)
-                AppMemoryList(usage: model.appUsage)
-                systemCard(snapshot)
-                BusiestAppsList(usage: model.appUsage)
+                // Old readings stay in place, dimmed, until the first new one a moment later.
+                Group {
+                    cpuCard(snapshot.cpu)
+                    memoryCard(snapshot.memory)
+                    AppMemoryList(usage: model.appUsage)
+                    systemCard(snapshot)
+                    BusiestAppsList(usage: model.appUsage)
+                }
+                .opacity(model.isLiveSnapshotStale ? 0.5 : 1)
             } else {
                 PanelMessage(
                     title: "Checking your Mac…",

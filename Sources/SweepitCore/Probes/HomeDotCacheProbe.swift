@@ -43,11 +43,11 @@ public struct HomeDotCacheProbe: StorageProbe {
             else { return }
 
             let summary = try walker.measure(at: childPath)
-            guard summary.allocatedBytes >= environment.minimumReportedBytes else { return }
+            guard summary.reclaimableBytes >= environment.minimumReportedBytes else { return }
 
             switch tier {
             case .safe:
-                safeBytes += summary.allocatedBytes
+                safeBytes += summary.reclaimableBytes
                 safeItemCount += summary.itemCount
                 safePermissionErrors += summary.permissionErrorCount
                 if let mod = summary.mostRecentModificationDate {
@@ -58,13 +58,13 @@ public struct HomeDotCacheProbe: StorageProbe {
                         id: "\(Self.safeItemID)::\(childPath)",
                         title: name,
                         path: childPath,
-                        bytes: summary.allocatedBytes,
+                        bytes: summary.reclaimableBytes,
                         itemCount: summary.itemCount,
                         lastModified: summary.mostRecentModificationDate
                     )
                 )
             case .review:
-                reviewBytes += summary.allocatedBytes
+                reviewBytes += summary.reclaimableBytes
                 reviewItemCount += summary.itemCount
                 reviewPermissionErrors += summary.permissionErrorCount
                 if let mod = summary.mostRecentModificationDate {
@@ -75,7 +75,7 @@ public struct HomeDotCacheProbe: StorageProbe {
                         id: "\(Self.reviewItemID)::\(childPath)",
                         title: name,
                         path: childPath,
-                        bytes: summary.allocatedBytes,
+                        bytes: summary.reclaimableBytes,
                         itemCount: summary.itemCount,
                         lastModified: summary.mostRecentModificationDate
                     )

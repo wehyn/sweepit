@@ -86,6 +86,9 @@ struct AppInventoryRowView: View {
         if isRunning {
             return Text("Open now").foregroundStyle(SweepitColor.warningText) + Text(", quit it to uninstall")
         }
+        if case .helperRunning = uninstallBlock {
+            return Text("Running in background").foregroundStyle(SweepitColor.warningText) + Text(", quit it to uninstall")
+        }
         let lastOpened = Self.lastOpenedText(app.lastUsed)
         return Text(app.removability.isRemovable ? lastOpened : "\(lastOpened) · Can't be uninstalled")
     }
@@ -99,6 +102,13 @@ struct AppInventoryRowView: View {
                     icon: "exclamationmark.triangle.fill",
                     color: SweepitColor.warningText,
                     text: "\(app.displayName) is running. Quit it to clear its cache or uninstall it."
+                )
+            }
+            if let uninstallBlock, case .helperRunning = uninstallBlock {
+                notice(
+                    icon: "exclamationmark.triangle.fill",
+                    color: SweepitColor.warningText,
+                    text: uninstallBlock.message
                 )
             }
             if let reason = app.removability.reason {

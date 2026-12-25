@@ -14,7 +14,8 @@ public struct AppLibraryEntry: Hashable, Sendable {
 /// Matching is strictly by bundle ID: an entry belongs to an app when its name is the bundle ID or
 /// starts with `bundleID.`. Group containers additionally need the app's team ID prefix. Display names
 /// are never used. When an entry could belong to more than one app (a longer bundle ID, a duplicate
-/// install, a group shared by several apps of one team), it is assigned to nobody.
+/// install, a group shared by several apps of one team), it is assigned to nobody. Apps Sweepit
+/// doesn't list count too.
 public struct AppLeftoverMatcher: Sendable {
     public let environment: ProbeEnvironment
 
@@ -43,21 +44,21 @@ public struct AppLeftoverMatcher: Sendable {
 
     /// Returns leftovers keyed by app bundle path. Sizes are left at zero.
     ///
-    /// - Parameter otherKnownBundleIDs: Bundle IDs of apps Sweepit doesn't list (system apps, apps in
-    ///   subfolders). Their data is never assigned to a listed app.
+    /// - Parameter otherApps: Apps Sweepit doesn't list (system apps, apps in subfolders or behind
+    ///   symlinks). Their data is never assigned to a listed app.
     public func match(
         apps: [InstalledApp],
-        otherKnownBundleIDs: Set<String>,
+        otherApps: [UnlistedApp],
         entries: [AppLibraryEntry]
     ) -> [String: [AppFolder]] {
         let ids = apps.map { $0.bundleID.lowercased() }
-        let others = Set(otherKnownBundleIDs.map { $0.lowercased() })
+        let others = Set(otherApps.compactMap { $0.bundleID?.lowercased() })
         var result: [String: [AppFolder]] = [:]
 
         for entry in entries {
             let owner: Int? = switch entry.location {
             case .groupContainer:
-                groupContainerOwner(entry.name, apps: apps, ids: ids, others: others)
+                groupContainerOwner(entry.name, apps: apps, ids: ids, others: others, otherSigning: otherApps.map(\.signing))
             case .launchAgent:
                 launchAgentOwner(entry, apps: apps, ids: ids, others: others)
             default:
@@ -112,47 +113,49 @@ public struct AppLeftoverMatcher: Sendable {
     }
 
     /// `<TEAMID>.<rest>` belongs to an app with that team ID whose bundle ID matches `<rest>`, or whose
-    /// signature lists the group. A group claimed by two or more apps is shared and left alone.
-    func groupContainerOwner(_ name: String, apps: [InstalledApp], ids: [String], others: Set<String>) -> Int? {
+    /// signature lists the group. A group claimed by two or more apps, listed or not, is shared and
+    /// left alone.
+    func groupContainerOwner(
+        _ name: String,
+        apps: [InstalledApp],
+        ids: [String],
+        others: Set<String>,
+        otherSigning: [AppSigningInfo?]
+    ) -> Int? {
+        func isListed(in signing: AppSigningInfo) -> Bool {
+            signing.applicationGroups.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        }
         guard let team = AppOwnedLocation.teamIDPrefix(of: name) else { return nil }
+        if otherSigning.contains(where: { $0.map(isListed) ?? false }) { return nil }
         let rest = String(name.dropFirst(team.count + 1))
         var claimants = Set<Int>()
+        var ownerByName: Int?
 
         switch Self.nameOwner(rest, ids: ids, others: others) {
         case .ambiguous:
             return nil
         case let .owner(index) where apps[index].signing.teamID == team:
             claimants.insert(index)
+            ownerByName = index
         default:
             break
         }
-        for (index, app) in apps.enumerated() where app.signing.teamID == team {
-            if app.signing.applicationGroups.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                claimants.insert(index)
-            }
+        for (index, app) in apps.enumerated() where app.signing.teamID == team && isListed(in: app.signing) {
+            claimants.insert(index)
         }
-        return claimants.count == 1 ? claimants.first : nil
+        guard claimants.count == 1, let owner = claimants.first else { return nil }
+        // An app with an unreadable signature might share this group; only the name rules that out.
+        if owner != ownerByName, otherSigning.contains(where: { $0 == nil }) { return nil }
+        return owner
     }
 
     /// A LaunchAgent belongs to an app when its file name or `Label` matches the bundle ID, it lists the
-    /// bundle ID in `AssociatedBundleIdentifiers`, or its program lives inside the app bundle.
+    /// bundle ID in `AssociatedBundleIdentifiers`, or its program lives inside the app bundle. One that
+    /// also lists another known app there is shared and left alone.
     func launchAgentOwner(_ entry: AppLibraryEntry, apps: [InstalledApp], ids: [String], others: Set<String>) -> Int? {
-        switch Self.nameOwner(entry.name, ids: ids, others: others) {
-        case let .owner(index): return index
-        case .ambiguous: return nil
-        case .none: break
-        }
-
-        guard let plist = Self.readLaunchAgent(at: entry.path) else { return nil }
-        var claimants = Set<Int>()
-
-        if let label = plist["Label"] as? String {
-            switch Self.nameOwner(label, ids: ids, others: others) {
-            case let .owner(index): claimants.insert(index)
-            case .ambiguous: return nil
-            case .none: break
-            }
-        }
+        let ownerByFileName = Self.nameOwner(entry.name, ids: ids, others: others)
+        if ownerByFileName == .ambiguous { return nil }
+        guard let plist = Self.readLaunchAgent(at: entry.path) else { return ownerByFileName.index }
 
         let associated: [String] = if let list = plist["AssociatedBundleIdentifiers"] as? [String] {
             list
@@ -161,10 +164,22 @@ public struct AppLeftoverMatcher: Sendable {
         } else {
             []
         }
+        var claimants = Set<Int>()
         for value in associated.map({ $0.lowercased() }) {
             if others.contains(value) { return nil }
             for (index, id) in ids.enumerated() where id == value {
                 claimants.insert(index)
+            }
+        }
+        if let index = ownerByFileName.index {
+            return claimants.isSubset(of: [index]) ? index : nil
+        }
+
+        if let label = plist["Label"] as? String {
+            switch Self.nameOwner(label, ids: ids, others: others) {
+            case let .owner(index): claimants.insert(index)
+            case .ambiguous: return nil
+            case .none: break
             }
         }
 

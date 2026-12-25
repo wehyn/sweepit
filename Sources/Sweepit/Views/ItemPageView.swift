@@ -140,23 +140,19 @@ struct ItemPageView: View {
                 ? "Sweepit won't touch this. Clean it up in its own app or in macOS."
                 : "Sweepit won't touch this. macOS looks after it."
         case .review:
-            if item.alwaysMovesToTrash {
-                return model.trashReviewItems
-                    ? "Goes to the Trash. You can put it back until you empty it."
-                    : "Goes to the Trash, even though Move to Trash is off in Settings. You can put it back until you empty it."
+            if item.isTrash {
+                return "Everything in the Trash is deleted for good. You can't get it back."
             }
             if item.requiresAdmin {
-                return model.trashReviewItems
-                    ? "Files in your home folder go to the Trash. System files are deleted for good, and macOS asks for your password first."
-                    : "Deleted for good. macOS asks for your password before system files are removed."
+                return "Deleted for good. macOS asks for your password first."
+            }
+            guard item.movesToTrash(trashReviewItems: model.trashReviewItems) else {
+                return "Deleted for good, because Move to Trash is off in Settings."
             }
             return model.trashReviewItems
                 ? "Goes to the Trash. You can put it back until you empty it."
-                : "Deleted for good, because Move to Trash is off in Settings."
+                : "Goes to the Trash, even though Move to Trash is off in Settings. You can put it back until you empty it."
         case .safe:
-            if item.category == .trash {
-                return "Everything in the Trash is deleted for good. The space is free right away."
-            }
             if item.category == .logs {
                 return "These old log files are deleted for good. Newer logs stay."
             }

@@ -242,6 +242,24 @@ struct FreeSpaceTrendTests {
         #expect(trend.markers.first?.freeBytes == 50 * gb)
         #expect(trend.markers.first?.label == "Cleaned 11.5 GB")
     }
+
+    @Test("Moving to the Trash and emptying it later is marked once, when the space came back")
+    func trashMovesHaveNoMarker() {
+        let start = referenceNow.addingTimeInterval(-4 * day)
+        let trend = build(
+            [
+                HistoryVolumeSample(date: start, freeBytes: 40 * gb, usedBytes: 0),
+                HistoryVolumeSample(date: referenceNow, freeBytes: 45 * gb, usedBytes: 0)
+            ],
+            runs: [
+                run(finishedAt: start.addingTimeInterval(day), outcomes: [("ios-backups", 5 * gb, .trashed)]),
+                run(finishedAt: start.addingTimeInterval(2 * day), outcomes: [
+                    ("user-trash", 5 * gb, .deleted), ("downloads-installers", 3 * gb, .trashed)
+                ])
+            ]
+        )
+        #expect(trend.markers.map(\.bytesFreed) == [5 * gb])
+    }
 }
 
 @Suite("ItemInsights")

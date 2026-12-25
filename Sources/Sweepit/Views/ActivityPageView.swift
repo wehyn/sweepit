@@ -15,11 +15,11 @@ struct ActivityPageView: View {
 
     var body: some View {
         PanelPageScaffold(title: "Activity", subtitle: "Recent cleanups and free space") {
-            FreeSpaceTrendSection(trend: model.freeSpaceTrend)
+            FreeSpaceTrendSection(trend: model.insights.trend)
 
             SectionCaption(text: totals) {
                 HStack(spacing: 14) {
-                    Button("Reveal log in Finder") { model.revealOperationLogInFinder() }
+                    Button("Show log") { model.revealOperationLogInFinder() }
                         .help("Show operations.jsonl, the file where Sweepit keeps this history")
                     if !model.operationHistory.isEmpty {
                         Button("Clear log…") {
@@ -29,6 +29,7 @@ struct ActivityPageView: View {
                     }
                 }
                 .buttonStyle(.link)
+                .fixedSize()
             }
 
             if isConfirmingClear {
@@ -53,18 +54,23 @@ struct ActivityPageView: View {
                 }
             }
         }
-        .onAppear {
-            if let latest = model.operationHistory.first {
-                expandedRunIDs.insert(latest.id)
-            }
+        .onChange(of: model.operationHistory.first?.id, initial: true) { _, latest in
+            if let latest { expandedRunIDs.insert(latest) }
         }
     }
 
     private var totals: String {
         let runs = model.operationHistory
         guard !runs.isEmpty else { return "Cleanups" }
-        let removed = ByteFormatting.string(from: runs.reduce(0) { $0 + $1.totalBytesFreed })
-        return "\(runs.count) \(runs.count == 1 ? "cleanup" : "cleanups") · \(removed) removed"
+        // Never added together: emptying the Trash frees what an earlier run moved there.
+        let totals = ReclaimTotals(runs: runs)
+        var parts: [String] = []
+        if totals.bytesFreedNow > 0 { parts.append("\(ByteFormatting.string(from: totals.bytesFreedNow)) freed") }
+        if totals.bytesStillInTrash > 0 {
+            parts.append("\(ByteFormatting.string(from: totals.bytesStillInTrash)) moved to the Trash")
+        }
+        guard !parts.isEmpty else { return "\(runs.count) \(runs.count == 1 ? "cleanup" : "cleanups")" }
+        return parts.joined(separator: ", ")
     }
 
     private var clearConfirmation: some View {
@@ -104,8 +110,6 @@ private struct CleanRunCard: View {
     let isExpanded: Bool
     let onToggle: () -> Void
 
-    private var stoppedCount: Int { run.outcomes.count(where: \.wasStoppedByUser) }
-
     var body: some View {
         RowGroup {
             Button(action: onToggle) { summaryRow }
@@ -115,10 +119,11 @@ private struct CleanRunCard: View {
 
             if isExpanded {
                 // Lazy because one run can cover hundreds of paths.
+                let partlyRemoved = run.partlyRemovedTargetKeys
                 LazyVStack(spacing: 0) {
                     ForEach(run.outcomes) { outcome in
                         RowDivider(leading: SweepitTokens.cardPadding)
-                        CleanOutcomeRow(outcome: outcome)
+                        CleanOutcomeRow(outcome: outcome, isPartlyRemoved: partlyRemoved.contains(outcome.targetKey))
                     }
                 }
             }
@@ -126,7 +131,8 @@ private struct CleanRunCard: View {
     }
 
     private var summaryRow: some View {
-        HStack(spacing: 12) {
+        let counts = run.targetCounts.text(deleted: "deleted")
+        return HStack(spacing: 12) {
             TileIcon(systemImage: icon.symbol, color: icon.color)
             VStack(alignment: .leading, spacing: 1) {
                 Text(run.freedSummary ?? "Nothing removed")
@@ -157,28 +163,15 @@ private struct CleanRunCard: View {
     private var dateLine: Text {
         let date = Text(run.startedAt.formatted(date: .abbreviated, time: .shortened))
             .foregroundStyle(SweepitColor.muted)
-        guard stoppedCount > 0 else { return date }
+        guard run.wasStopped else { return date }
         let stopped = Text("Stopped").fontWeight(.medium).foregroundStyle(SweepitColor.warningText)
         let separator = Text(" · ").foregroundStyle(SweepitColor.muted)
         return Text("\(stopped)\(separator)\(date)")
     }
 
-    private var counts: String {
-        [
-            (run.deletedCount, "deleted"),
-            (run.trashedCount, "moved to the Trash"),
-            (run.skippedCount - stoppedCount, "skipped"),
-            (stoppedCount, "not cleaned"),
-            (run.failedCount, "failed")
-        ]
-        .filter { $0.0 > 0 }
-        .map { "\($0.0) \($0.1)" }
-        .joined(separator: ", ")
-    }
-
     private var icon: (symbol: String, color: Color) {
         if run.failedCount > 0 { return ("exclamationmark", SweepitColor.critical) }
-        if stoppedCount > 0 { return ("stop.fill", SweepitColor.review) }
+        if run.wasStopped { return ("stop.fill", SweepitColor.review) }
         return run.cleanedCount > 0 ? ("checkmark", SweepitColor.safe) : ("minus", SweepitColor.manual)
     }
 }
@@ -187,6 +180,8 @@ private struct CleanRunCard: View {
 
 private struct CleanOutcomeRow: View {
     let outcome: ReclaimTargetOutcome
+    /// Something in this folder was removed and something was not.
+    let isPartlyRemoved: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -237,7 +232,9 @@ private struct CleanOutcomeRow: View {
     }
 
     private var resultText: String {
-        if outcome.wasStoppedByUser { return "Not cleaned. You stopped before this one." }
+        if outcome.wasStoppedByUser {
+            return isPartlyRemoved ? "You stopped part-way. The rest is still there." : "Not cleaned. You stopped before this one."
+        }
         guard let reason = outcome.reason, !reason.isEmpty else { return result.label }
         // Most skip reasons already start with "Skipped".
         return reason.hasPrefix(result.label) ? reason : "\(result.label): \(reason)"
@@ -246,9 +243,4 @@ private struct CleanOutcomeRow: View {
     private var abbreviatedPath: String {
         (outcome.path as NSString).abbreviatingWithTildeInPath
     }
-}
-
-private extension ReclaimTargetOutcome {
-    /// `ReclaimEngine` records this reason for paths it had not reached when the user pressed Stop.
-    var wasStoppedByUser: Bool { reason == "Cancelled" }
 }

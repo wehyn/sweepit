@@ -84,7 +84,8 @@ struct DiskMapInspectorBar: View {
             if node.kind != .otherGroup {
                 Button("Show in Finder") { model.revealPathInFinder(node.path) }
             }
-            if let match = model.diskReclaimMatch(for: node) {
+            // The Trash can only be ticked on its own row, which says that it is deleted for good.
+            if let match = model.diskReclaimMatch(for: node), match.scanItemID != ScanItem.trashItemID {
                 cleanButton(for: node, match: match)
             }
             Spacer(minLength: 2)

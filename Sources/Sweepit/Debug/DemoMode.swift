@@ -8,9 +8,10 @@ import Synchronization
 /// directory, with its own settings and logs, so screens can be tried without touching real files.
 ///
 /// With `SWEEPIT_SHOT=/path.png` it shows the panel in a plain window, saves a screenshot and quits.
-/// Optional: `SWEEPIT_PAGE` (home, safe, review, manual, item, applications, diskMap, activity,
-/// macStatus, quitting, settings, confirm, cleaning, cleaned, stopped, uninstall, noaccess, empty),
-/// `SWEEPIT_DARK=1`, `SWEEPIT_BACKDROP` (wallpaper, white, black, busy), `SWEEPIT_SCROLL` (points).
+/// Optional: `SWEEPIT_PAGE` (home, safeOnly, addReview, safe, review, manual, item, applications,
+/// diskMap, activity, macStatus, quitting, settings, confirm, confirmTrash, cleaning, cleaned, failed,
+/// stopped, uninstall, noaccess, empty), `SWEEPIT_ITEM` (item ID for the item page), `SWEEPIT_TRASH_OFF=1`
+/// (turns off Move Review items to the Trash), `SWEEPIT_DARK=1`, `SWEEPIT_BACKDROP` (wallpaper, white, black, busy), `SWEEPIT_SCROLL` (points).
 @MainActor
 enum DemoMode {
     private nonisolated static let env = ProcessInfo.processInfo.environment
@@ -18,11 +19,14 @@ enum DemoMode {
 
     static func makeModel() -> AppModel {
         let isEmpty = env["SWEEPIT_PAGE"] == "empty"
-        let home = NSTemporaryDirectory() + "sweepit-demo-\(ProcessInfo.processInfo.processIdentifier)"
-        if !isEmpty { writeFixtures(home: home) }
+        let root = NSTemporaryDirectory() + "sweepit-demo-\(ProcessInfo.processInfo.processIdentifier)"
+        let home = root + "/home"
+        // Beside the home folder, because nothing inside it is ever removed as administrator.
+        let system = root + "/system"
+        if !isEmpty { writeFixtures(home: home, system: system) }
         let environment = ProbeEnvironment(
             homeDirectory: home,
-            systemRoot: home + "/system",
+            systemRoot: system,
             minimumReportedBytes: 1,
             localSnapshotLister: { [] }
         )
@@ -53,6 +57,7 @@ enum DemoMode {
                 runningAppNamesProvider: { ["Google Chrome"] },
                 trashHandler: { url in
                     Thread.sleep(forTimeInterval: env["SWEEPIT_PAGE"] == "cleaning" ? 3 : 0.2)
+                    if env["SWEEPIT_PAGE"] == "failed", url.pathExtension == "pkg" { throw CocoaError(.fileWriteNoPermission) }
                     let target = URL(fileURLWithPath: home + "/trashed-" + UUID().uuidString)
                     try FileManager.default.moveItem(at: url, to: target)
                     return target
@@ -63,14 +68,16 @@ enum DemoMode {
             appUsageMonitor: AppUsageMonitor(readProcesses: { apps.processes() }, readRunningApps: { apps.running() }),
             appQuitter: AppQuitter(lookUp: { apps.handle(pid: $0) }, patience: .seconds(3))
         )
+        // Not through `settings`, which demo runs at the same time share.
+        model.trashReviewItems = env["SWEEPIT_TRASH_OFF"] == nil
         model.diskMapRootPath = DiskTreeNode.standardizedPath(home)
         model.diskMapDrillStack = [model.diskMapRootPath]
         return model
     }
 
-    private static func writeFixtures(home: String) {
-        func file(_ path: String, _ megabytes: Int) {
-            let url = URL(fileURLWithPath: home + "/" + path)
+    private static func writeFixtures(home: String, system: String) {
+        func file(_ path: String, _ megabytes: Int, in root: String? = nil) {
+            let url = URL(fileURLWithPath: (root ?? home) + "/" + path)
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? Data(repeating: 7, count: megabytes * 1_000_000).write(to: url)
         }
@@ -88,6 +95,19 @@ enum DemoMode {
         file("Downloads/Installer-with-a-really-long-name-that-has-to-be-shortened.dmg", 14)
         file("Downloads/Tool.pkg", 5)
         file("Documents/Projects/site/node_modules/pkg/index.js", 9)
+        file("Projects/shop/package.json", 0)
+        file("Projects/shop/node_modules/pkg/index.js", 8)
+        file("Projects/shop/dist/app.js", 2)
+        file("Projects/mobile/Podfile", 0)
+        file("Projects/mobile/Pods/Library/lib.a", 6)
+        file("Library/pnpm/store/v10/files/blob", 7)
+        file("Library/Caches/ms-playwright/chromium/chrome", 12)
+        file("Library/Developer/CoreSimulator/Devices/A1/data/app", 10)
+        file("Library/Developer/CoreSimulator/Images/iOS-27.dmg", 24, in: system)
+        file("Library/Application Support/Firefox/Profiles/a.default/storage/default/https+++example.com/cache/blob", 4)
+        for version in ["v20.1.0", "v22.1.0", "v24.1.0"] { file(".nvm/versions/node/\(version)/bin/node", 5) }
+        file(".nvm/alias/default", 0)
+        try? Data("v24.1.0".utf8).write(to: URL(fileURLWithPath: home + "/.nvm/alias/default"))
         file("Movies/holiday.mov", 26)
         for (name, id, size) in [("Pixel Studio", "com.example.pixel", 18), ("Old Notes", "com.example.oldnotes", 9),
                                  ("Google Chrome", "com.google.Chrome", 14), ("Old Game Launcher", "com.example.oldgame", 21)] {
@@ -101,7 +121,7 @@ enum DemoMode {
             file("Library/Application Support/\(id)/data", 3)
         }
         let old = Date().addingTimeInterval(-86_400 * 120)
-        for path in ["Library/Logs/Old/app.log", "Downloads/Tool.pkg", "Downloads/Installer-with-a-really-long-name-that-has-to-be-shortened.dmg"] {
+        for path in ["Projects/shop/package.json", "Projects/mobile/Podfile", "Library/Logs/Old/app.log", "Downloads/Tool.pkg", "Downloads/Installer-with-a-really-long-name-that-has-to-be-shortened.dmg"] {
             try? FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: home + "/" + path)
         }
         try? FileManager.default.createDirectory(atPath: home + "/locked", withIntermediateDirectories: true, attributes: [.posixPermissions: 0])
@@ -134,7 +154,7 @@ enum DemoMode {
             await settle(model, page: env["SWEEPIT_PAGE"] ?? "home")
             // The page has to be on screen before it can scroll.
             try? await Task.sleep(for: .milliseconds(400))
-            if let points = env["SWEEPIT_SCROLL"].flatMap(Double.init), let view = window.contentView {
+            if let points = env["SWEEPIT_SCROLL"].flatMap(Double.init), let view = (window.attachedSheet ?? window).contentView {
                 let scrollView = scrollViews(in: view).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
                 scrollView?.documentView?.scroll(CGPoint(x: 0, y: points))
             }
@@ -159,7 +179,7 @@ enum DemoMode {
             let isOwn = pid == ProcessInfo.processInfo.processIdentifier
             guard isOwn || (kill(pid, 0) != 0 && errno == ESRCH) else { continue }
             // The unreadable folder must be readable again or removal fails part-way.
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root + name + "/locked")
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root + name + "/home/locked")
             try? FileManager.default.removeItem(atPath: root + name)
         }
     }
@@ -175,10 +195,21 @@ enum DemoMode {
     private static func settle(_ model: AppModel, page: String) async {
         await wait { model.lastScannedAt != nil && !model.isScanning }
         switch page {
+        case "safeOnly":
+            model.applyPreset(.addReview)
+            if let trash = model.scanSnapshot.items.first(where: \.isTrash) { model.toggleSelection(for: trash) }
+            model.applyPreset(.safeOnly)
+        case "addReview":
+            model.applyPreset(.addReview)
+            model.open(.tier(.review))
         case "safe": model.open(.tier(.safe))
         case "review": model.open(.tier(.review))
         case "manual": model.open(.tier(.manual))
         case "item":
+            if let id = env["SWEEPIT_ITEM"] {
+                model.open(.item(id))
+                return
+            }
             model.open(.tier(.safe))
             if let item = model.scanSnapshot.items(for: .safe).max(by: { $0.children.count < $1.children.count }) { model.open(.item(item.id)) }
         case "applications", "uninstall":
@@ -190,11 +221,15 @@ enum DemoMode {
         case "diskMap":
             model.open(.diskMap)
             await wait { model.diskMapSnapshot != nil && !model.isScanningDiskMap }
-        case "activity", "cleaned", "cleaning", "stopped", "confirm":
-            model.toggleSafeVsAllPreset()
+        case "activity", "cleaned", "failed", "cleaning", "stopped", "confirm", "confirmTrash":
+            model.applyPreset(.addReview)
+            if page == "confirmTrash", let trash = model.scanSnapshot.items.first(where: \.isTrash) {
+                model.toggleSelection(for: trash)
+            }
             model.openCleanConfirmation()
-            if page == "confirm" { return }
-            model.executeClean()
+            await wait { model.cleanPlan != nil }
+            guard !page.hasPrefix("confirm"), let plan = model.cleanPlan else { return }
+            model.executeClean(plan)
             if page == "stopped" { await wait { (model.cleanProgress?.completedTargets ?? 0) > 8 } }
             if page == "cleaning" { await wait { model.cleanProgress?.currentItemTitle.hasPrefix("Installer") == true } }
             if page == "cleaning" { return }

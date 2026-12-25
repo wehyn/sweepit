@@ -4,11 +4,15 @@ import Foundation
 public struct ProbeEnvironment: Sendable {
     public let homeDirectory: String
     public let systemRoot: String
-    public let now: Date
+    /// The current time, except during a scan and in tests, where it stands still.
+    public var now: Date { fixedNow ?? Date() }
     public let minimumReportedBytes: Int64
     /// macOS's per-user cache folder under `/var/folders`. `nil` skips it.
     public let userCacheDirectory: String?
     public let localSnapshotLister: @Sendable () -> [String]
+    private var fixedNow: Date?
+    /// Set by `ScanEngine` for the length of one scan.
+    private var scanCache: ScanCache?
 
     public init(
         homeDirectory: String,
@@ -20,18 +24,47 @@ public struct ProbeEnvironment: Sendable {
     ) {
         self.homeDirectory = (homeDirectory as NSString).standardizingPath
         self.systemRoot = (systemRoot as NSString).standardizingPath
-        self.now = now
+        self.fixedNow = now
         self.minimumReportedBytes = max(1, minimumReportedBytes)
         self.userCacheDirectory = userCacheDirectory
         self.localSnapshotLister = localSnapshotLister
     }
 
+    /// This environment with a new, empty cache for work that several probes of one scan need.
+    func startingScan() -> ProbeEnvironment {
+        var copy = self
+        copy.scanCache = ScanCache()
+        copy.fixedNow = now
+        return copy
+    }
+
+    /// The installed apps, read once per scan. Outside a scan they are read again on every call.
+    func appResolver() async -> AppSupportAppResolver {
+        guard let scanCache else { return AppSupportAppResolver(environment: self) }
+        return await scanCache.appResolver.value { AppSupportAppResolver(environment: self) }
+    }
+
+    /// Cache folders in `~/Library/Application Support`, walked once per scan for both tiers.
+    func appSupportDirectories(
+        tier: AppSupportCacheRules.Tier
+    ) async throws -> [AppSupportCacheRules.MatchedDirectory] {
+        guard let scanCache else {
+            return try AppSupportCacheRules.findMatchedDirectories(in: self, tier: tier)
+        }
+        return try await scanCache.appSupportDirectories
+            .value { try AppSupportCacheRules.findMatchedDirectories(in: self) }
+            .filter { $0.tier == tier }
+    }
+
     public static func live() -> ProbeEnvironment {
-        ProbeEnvironment(
+        var environment = ProbeEnvironment(
             homeDirectory: NSHomeDirectory(),
             systemRoot: "/",
             userCacheDirectory: darwinUserCacheDirectory()
         )
+        // The app can stay open for weeks.
+        environment.fixedNow = nil
+        return environment
     }
 
     private static func darwinUserCacheDirectory() -> String? {
@@ -76,6 +109,24 @@ public struct ProbeEnvironment: Sendable {
         } catch {
             return []
         }
+    }
+}
+
+/// Results shared by the probes of one scan.
+private struct ScanCache: Sendable {
+    let appResolver = SharedResult<AppSupportAppResolver>()
+    let appSupportDirectories = SharedResult<[AppSupportCacheRules.MatchedDirectory]>()
+}
+
+/// Computes a value on first use; callers that arrive meanwhile wait for it. A failure is not kept.
+private actor SharedResult<Value: Sendable> {
+    private var stored: Value?
+
+    func value(_ compute: @Sendable () throws -> Value) rethrows -> Value {
+        if let stored { return stored }
+        let value = try compute()
+        stored = value
+        return value
     }
 }
 
