@@ -19,7 +19,7 @@ extension AppModel {
 
     /// A dialog covers the page, so page shortcuts must not act underneath it.
     var isShowingDialog: Bool {
-        cleanPlan != nil || apps.pendingAction != nil
+        cleanPlan != nil || apps.pendingAction != nil || appUsage.quitter.pendingForceQuit != nil
     }
 
     /// Pages where the floating Clean bar is shown.
@@ -51,6 +51,7 @@ extension AppModel {
 
     func pageDidChange() {
         updateMetricsPolling()
+        updateAppUsagePolling()
         startDiskMapScanIfNeeded()
         startAppsInventoryIfNeeded()
         if page == .settings {

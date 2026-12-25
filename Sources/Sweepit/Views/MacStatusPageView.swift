@@ -13,8 +13,9 @@ struct MacStatusPageView: View {
                 Group {
                     cpuCard(snapshot.cpu)
                     memoryCard(snapshot.memory)
+                    AppMemoryList(usage: model.appUsage)
                     systemCard(snapshot)
-                    busiestApps(snapshot.topProcesses)
+                    BusiestAppsList(usage: model.appUsage)
                 }
                 .opacity(model.isLiveSnapshotStale ? 0.5 : 1)
             } else {
@@ -160,59 +161,6 @@ struct MacStatusPageView: View {
         .padding(.vertical, 11)
     }
 
-    // MARK: - Busiest apps
-
-    @ViewBuilder
-    private func busiestApps(_ processes: [ProcessSample]) -> some View {
-        SectionCaption(text: "Busiest apps") {
-            Text("CPU")
-                .font(.callout)
-                .foregroundStyle(SweepitColor.muted)
-                .padding(.trailing, SweepitTokens.cardPadding - SweepitTokens.headingInset)
-                .help("100% is one core working flat out, so busy apps can go above it")
-        }
-        RowGroup {
-            if processes.isEmpty {
-                Text("No busy apps right now.")
-                    .font(.callout)
-                    .foregroundStyle(SweepitColor.muted)
-                    .frame(maxWidth: .infinity, minHeight: SweepitTokens.rowMinHeight)
-            } else {
-                let shown = processes.prefix(5)
-                ForEach(shown) { process in
-                    if process.id != shown.first?.id { RowDivider() }
-                    processRow(process)
-                }
-            }
-        }
-    }
-
-    private func processRow(_ process: ProcessSample) -> some View {
-        PanelRow(title: process.name, subtitle: "\(ByteFormatting.memory(from: process.memoryBytes)) of memory") {
-            processIcon(executablePath: process.executablePath)
-        } trailing: {
-            LevelBar(fraction: process.normalizedBarFraction, color: processTint(for: process.cpuPercent))
-                .frame(width: 64)
-            RowValue(text: String(format: process.cpuPercent >= 100 ? "%.0f%%" : "%.1f%%", process.cpuPercent))
-                .frame(width: 46, alignment: .trailing)
-        }
-        .monospacedDigit()
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func processIcon(executablePath: String?) -> some View {
-        if let icon = ScanIconProvider.processIcon(executablePath: executablePath) {
-            Image(nsImage: icon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
-        } else {
-            TileIcon(systemImage: "gearshape.fill", color: SweepitColor.manual)
-        }
-    }
-
     // MARK: - Shared parts
 
     private func header(title: String, subtitle: String, value: String? = nil, valueColor: Color = .primary) -> some View {
@@ -248,12 +196,6 @@ struct MacStatusPageView: View {
     private func cpuTextColor(for percent: Double) -> Color {
         if percent >= 90 { return SweepitColor.critical }
         return percent >= 75 ? SweepitColor.warningText : .primary
-    }
-
-    /// Process load is per core, so it only counts as high once it fills a whole one.
-    private func processTint(for percent: Double) -> Color {
-        if percent >= 200 { return SweepitColor.critical }
-        return percent >= 100 ? SweepitColor.review : SweepitColor.live
     }
 
     private func pressureTint(for pressure: MemoryPressureLevel) -> Color {

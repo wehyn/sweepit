@@ -30,7 +30,6 @@ enum NativeMetricReaders {
     struct ProcessTaskRaw: Sendable {
         let pid: Int32
         let cpuNanoseconds: UInt64
-        let memoryBytes: Int64
     }
 
     /// Reads cumulative CPU tick counts summed across all processor cores via `host_processor_info`.
@@ -335,7 +334,7 @@ enum NativeMetricReaders {
         return watts
     }
 
-    /// Reads CPU time (in nanoseconds) and resident memory for all accessible processes via `libproc`.
+    /// Reads CPU time (in nanoseconds) for all accessible processes via `libproc`.
     static func readProcessTaskStats() -> [ProcessTaskRaw] {
         // Unlike `proc_listpids`, `proc_listallpids` returns a PID count; only its buffer size is in bytes.
         let estimatedCount = proc_listallpids(nil, 0)
@@ -363,48 +362,18 @@ enum NativeMetricReaders {
 
             let totalTicks = taskInfo.pti_total_user &+ taskInfo.pti_total_system
             let cpuNanoseconds = timebase.nanoseconds(fromMachTicks: totalTicks)
-            let residentMemory = Int64(taskInfo.pti_resident_size)
 
-            results.append(
-                ProcessTaskRaw(
-                    pid: pid,
-                    cpuNanoseconds: cpuNanoseconds,
-                    memoryBytes: residentMemory
-                )
-            )
+            results.append(ProcessTaskRaw(pid: pid, cpuNanoseconds: cpuNanoseconds))
         }
 
         return results
     }
 
-    /// Resolves a process's executable path and display name via `proc_pidpath` and `proc_name`.
-    static func readProcessIdentity(pid: Int32) -> (name: String, executablePath: String?) {
+    /// Path of a process's executable. Nil when it can't be read or the file is gone.
+    static func readExecutablePath(pid: Int32) -> String? {
         // PROC_PIDPATHINFO_MAXSIZE is 4 * MAXPATHLEN (4096 bytes).
-        var pathBuffer = [CChar](repeating: 0, count: 4096)
-        let pathLen = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
-        let executablePath: String? = if pathLen > 0 {
-            decodeCString(pathBuffer)
-        } else {
-            nil
-        }
-
-        if let path = executablePath, !path.isEmpty {
-            let lastComponent = (path as NSString).lastPathComponent
-            if !lastComponent.isEmpty {
-                return (lastComponent, path)
-            }
-        }
-
-        var nameBuffer = [CChar](repeating: 0, count: 256)
-        let nameLen = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
-        if nameLen > 0 {
-            let procName = decodeCString(nameBuffer)
-            if !procName.isEmpty {
-                return (procName, executablePath)
-            }
-        }
-
-        return ("pid \(pid)", executablePath)
+        var buffer = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? decodeCString(buffer) : nil
     }
 
     private static func decodeCString(_ buffer: [CChar]) -> String {

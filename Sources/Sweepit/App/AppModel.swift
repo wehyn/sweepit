@@ -101,6 +101,8 @@ final class AppModel {
     let apps: AppsTabState
     // History, trend, growth notes and low-space alert (Milestone 7). See AppModel+History.swift.
     let insights: InsightsState
+    // Apps by memory and CPU. See AppModel+AppUsage.swift.
+    let appUsage: AppUsageState
 
     private enum MetricsPollingMode: Equatable {
         case paused
@@ -141,7 +143,9 @@ final class AppModel {
         runningBundleIDsProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningBundleIDs,
         runningAppNamesProvider: @escaping @Sendable () -> Set<String> = AppModel.liveRunningAppNames,
         reclaimEngine: ReclaimEngine? = nil,
-        historyStore: HistoryStore = HistoryStore()
+        historyStore: HistoryStore = HistoryStore(),
+        appUsageMonitor: AppUsageMonitor = AppUsageMonitor(),
+        appQuitter: AppQuitter? = nil
     ) {
         self.settings = settings
         self.fdaChecker = fdaChecker
@@ -154,6 +158,7 @@ final class AppModel {
         self.diskMapScanner = diskMapScanner
         self.apps = AppsTabState(scanner: appInventoryScanner)
         self.insights = InsightsState(historyStore: historyStore, settings: settings)
+        self.appUsage = AppUsageState(monitor: appUsageMonitor, quitter: appQuitter ?? AppQuitter())
         self.runningBundleIDsProvider = runningBundleIDsProvider
         self.runningAppNamesProvider = runningAppNamesProvider
         self.reclaimEngine = reclaimEngine ?? ReclaimEngine(
@@ -294,6 +299,7 @@ final class AppModel {
         // Otherwise the dialog would still be there next time, asking about an old plan.
         if !visible { discardCleanPlan() }
         updateMetricsPolling()
+        updateAppUsagePolling()
     }
 
     func refreshLiveMetricsNow() {
