@@ -225,38 +225,18 @@ struct ProcessAndHistoryTests {
         #expect(MetricsMath.processCPUPercent(previousNanoseconds: 100, currentNanoseconds: 500, elapsedSeconds: 0) == 0)
     }
 
-    @Test("Normalizes multi-core 350% process bars safely within 0...1 without overflow")
-    func normalizesMultiCoreBars() {
-        let readings = [
-            RawProcessReading(pid: 101, name: "swift-frontend", executablePath: "/usr/bin/swift", cpuPercent: 350.0, memoryBytes: 900_000_000),
-            RawProcessReading(pid: 102, name: "clang", executablePath: "/usr/bin/clang", cpuPercent: 175.0, memoryBytes: 500_000_000),
-            RawProcessReading(pid: 103, name: "WindowServer", executablePath: nil, cpuPercent: 35.0, memoryBytes: 300_000_000),
-            RawProcessReading(pid: 104, name: "Finder", executablePath: nil, cpuPercent: 1.5, memoryBytes: 120_000_000)
-        ]
-
-        let normalized = MetricsMath.normalizeProcessSamples(readings, limit: 3)
-        #expect(normalized.count == 3)
-        #expect(normalized[0].pid == 101)
-        #expect(normalized[0].cpuPercent == 350.0)
-        #expect(abs(normalized[0].normalizedBarFraction - 1.0) < 0.001)
-        #expect(abs(normalized[1].normalizedBarFraction - 0.5) < 0.001)
-        #expect(abs(normalized[2].normalizedBarFraction - 0.1) < 0.001)
-
-        for sample in normalized {
-            #expect(sample.normalizedBarFraction >= 0.0 && sample.normalizedBarFraction <= 1.0)
+    @Test("Process bars stay within 0...1, and below 100% are measured against 100%")
+    func scalesProcessBars() {
+        func bar(_ percent: Double, highest: Double) -> Double {
+            MetricsMath.normalizedBarFraction(cpuPercent: percent, maxProcessCPU: highest)
         }
-    }
-
-    @Test("Scales sub-100% processes relative to 100% ceiling rather than inflating them to full width")
-    func scalesSub100ProcessesRelativeTo100() {
-        let readings = [
-            RawProcessReading(pid: 1, name: "Safari", executablePath: nil, cpuPercent: 40.0, memoryBytes: 400_000_000),
-            RawProcessReading(pid: 2, name: "Mail", executablePath: nil, cpuPercent: 10.0, memoryBytes: 200_000_000)
-        ]
-
-        let normalized = MetricsMath.normalizeProcessSamples(readings, limit: 5)
-        #expect(abs(normalized[0].normalizedBarFraction - 0.4) < 0.001)
-        #expect(abs(normalized[1].normalizedBarFraction - 0.1) < 0.001)
+        #expect(abs(bar(350, highest: 350) - 1) < 0.001)
+        #expect(abs(bar(175, highest: 350) - 0.5) < 0.001)
+        #expect(abs(bar(35, highest: 350) - 0.1) < 0.001)
+        #expect(abs(bar(40, highest: 40) - 0.4) < 0.001)
+        #expect(bar(500, highest: 350) == 1)
+        #expect(bar(-1, highest: 350) == 0)
+        #expect(bar(.nan, highest: .nan) == 0)
     }
 
     @Test("Caps rolling history arrays at maxCount while preserving newest samples")
@@ -296,7 +276,7 @@ struct ProcessAndHistoryTests {
 struct SystemMetricsSamplerSmokeTests {
     @Test("Produces sane non-negative telemetry across repeated live samples")
     func samplesLiveHostRepeatedly() async throws {
-        let sampler = SystemMetricsSampler(topProcessLimit: 5)
+        let sampler = SystemMetricsSampler()
         sampler.prime()
 
         try await Task.sleep(for: .milliseconds(120))
@@ -330,15 +310,6 @@ struct SystemMetricsSamplerSmokeTests {
 
             if let battery = snapshot.battery {
                 #expect(battery.chargePercent >= 0 && battery.chargePercent <= 100)
-            }
-
-            #expect(snapshot.topProcesses.count <= 5)
-            for proc in snapshot.topProcesses {
-                #expect(proc.pid > 0)
-                #expect(!proc.name.isEmpty)
-                #expect(proc.cpuPercent >= 0)
-                #expect(proc.memoryBytes >= 0)
-                #expect(proc.normalizedBarFraction >= 0 && proc.normalizedBarFraction <= 1)
             }
         }
     }
@@ -395,7 +366,6 @@ private final class SyntheticHost: Sendable {
         var nanoseconds: UInt64 = 1_000_000_000
         var ticks = CPUTicks(user: 50_000, system: 0, idle: 50_000, nice: 0)
         var bytes: UInt64 = 5_000_000
-        var processNanoseconds: UInt64 = 1_000_000_000
         var cpuReads = 0
         var otherReads = 0
     }
@@ -411,7 +381,7 @@ private final class SyntheticHost: Sendable {
     var cpuReads: Int { state.withLock { $0.cpuReads } }
     var otherReads: Int { state.withLock { $0.otherReads } }
 
-    /// At 100% load, a second moves 1 MB on every byte counter and one core-second of process time.
+    /// At 100% load, a second moves 1 MB on every byte counter.
     func advance(seconds: UInt64, loadPercent: UInt64) {
         state.withLock { s in
             s.nanoseconds += seconds * 1_000_000_000
@@ -422,7 +392,6 @@ private final class SyntheticHost: Sendable {
                 nice: 0
             )
             s.bytes += seconds * loadPercent * 10_000
-            s.processNanoseconds += seconds * loadPercent * 10_000_000
         }
     }
 
@@ -438,13 +407,7 @@ private final class SyntheticHost: Sendable {
                 return ticks
             },
             networkBytes: { let bytes = self.readBytes(); return (bytes, bytes) },
-            diskIOBytes: { let bytes = self.readBytes(); return (bytes, bytes) },
-            processTaskStats: {
-                self.state.withLock { s in
-                    s.otherReads += 1
-                    return [.init(pid: getpid(), cpuNanoseconds: s.processNanoseconds, memoryBytes: 1_000)]
-                }
-            }
+            diskIOBytes: { let bytes = self.readBytes(); return (bytes, bytes) }
         )
         return MetricsMonitor(sampler: SystemMetricsSampler(readers: readers))
     }
@@ -495,7 +458,6 @@ struct MetricsMonitorSwitchingTests {
             #expect(abs(snapshot.network.uploadBytesPerSec - expectedRate) < 0.001)
             #expect(abs(snapshot.diskIO.readBytesPerSec - expectedRate) < 0.001)
             #expect(abs(snapshot.diskIO.writeBytesPerSec - expectedRate) < 0.001)
-            #expect(abs((snapshot.topProcesses.first?.cpuPercent ?? -1) - Double(full)) < 0.001)
             host.advance(seconds: 30, loadPercent: 100)
         }
     }

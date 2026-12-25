@@ -226,57 +226,6 @@ public enum ThermalLevel: String, Equatable, Sendable, CaseIterable {
     }
 }
 
-/// Unnormalized per-process measurement before ranking and bar scaling.
-public struct RawProcessReading: Equatable, Sendable {
-    public let pid: Int32
-    public let name: String
-    public let executablePath: String?
-    public let cpuPercent: Double
-    public let memoryBytes: Int64
-
-    public init(
-        pid: Int32,
-        name: String,
-        executablePath: String?,
-        cpuPercent: Double,
-        memoryBytes: Int64
-    ) {
-        self.pid = pid
-        self.name = name
-        self.executablePath = executablePath
-        self.cpuPercent = max(0, cpuPercent.isFinite ? cpuPercent : 0)
-        self.memoryBytes = max(0, memoryBytes)
-    }
-}
-
-/// Ranked process sample with a multi-core-safe normalized bar fraction (`0...1`).
-public struct ProcessSample: Identifiable, Equatable, Sendable {
-    public var id: Int32 { pid }
-
-    public let pid: Int32
-    public let name: String
-    public let executablePath: String?
-    public let cpuPercent: Double
-    public let memoryBytes: Int64
-    public let normalizedBarFraction: Double
-
-    public init(
-        pid: Int32,
-        name: String,
-        executablePath: String?,
-        cpuPercent: Double,
-        memoryBytes: Int64,
-        normalizedBarFraction: Double
-    ) {
-        self.pid = pid
-        self.name = name
-        self.executablePath = executablePath
-        self.cpuPercent = max(0, cpuPercent.isFinite ? cpuPercent : 0)
-        self.memoryBytes = max(0, memoryBytes)
-        self.normalizedBarFraction = min(1, max(0, normalizedBarFraction.isFinite ? normalizedBarFraction : 0))
-    }
-}
-
 /// Complete point-in-time live system telemetry snapshot.
 public struct SystemMetricsSnapshot: Equatable, Sendable {
     public let timestamp: Date
@@ -286,7 +235,6 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
     public let diskIO: DiskIOMetrics
     public let battery: BatteryMetrics?
     public let thermal: ThermalLevel
-    public let topProcesses: [ProcessSample]
 
     public init(
         timestamp: Date,
@@ -295,8 +243,7 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
         network: NetworkMetrics,
         diskIO: DiskIOMetrics,
         battery: BatteryMetrics?,
-        thermal: ThermalLevel,
-        topProcesses: [ProcessSample]
+        thermal: ThermalLevel
     ) {
         self.timestamp = timestamp
         self.cpu = cpu
@@ -305,7 +252,6 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
         self.diskIO = diskIO
         self.battery = battery
         self.thermal = thermal
-        self.topProcesses = topProcesses
     }
 
     /// `false` once the reading is too old to be shown as live: a few missed updates.
@@ -387,38 +333,6 @@ public enum MetricsMath {
         guard cpuPercent.isFinite, cpuPercent > 0 else { return 0 }
         let ceiling = max(100.0, maxProcessCPU.isFinite ? maxProcessCPU : 100.0)
         return min(1.0, max(0.0, cpuPercent / ceiling))
-    }
-
-    /// Sorts raw process readings descending by CPU % (tie-broken by RAM, then PID), takes `limit`, and computes safe bar fractions.
-    public static func normalizeProcessSamples(
-        _ readings: [RawProcessReading],
-        limit: Int = 5
-    ) -> [ProcessSample] {
-        guard limit > 0, !readings.isEmpty else { return [] }
-        let sorted = readings.sorted { lhs, rhs in
-            if lhs.cpuPercent != rhs.cpuPercent {
-                return lhs.cpuPercent > rhs.cpuPercent
-            }
-            if lhs.memoryBytes != rhs.memoryBytes {
-                return lhs.memoryBytes > rhs.memoryBytes
-            }
-            return lhs.pid < rhs.pid
-        }
-        let top = Array(sorted.prefix(limit))
-        let maxCPU = top.map(\.cpuPercent).max() ?? 0
-        return top.map { reading in
-            ProcessSample(
-                pid: reading.pid,
-                name: reading.name,
-                executablePath: reading.executablePath,
-                cpuPercent: reading.cpuPercent,
-                memoryBytes: reading.memoryBytes,
-                normalizedBarFraction: normalizedBarFraction(
-                    cpuPercent: reading.cpuPercent,
-                    maxProcessCPU: maxCPU
-                )
-            )
-        }
     }
 
     /// Maps Darwin `kern.memorystatus_vm_pressure_level` (1=normal, 2=warn, 4=critical) with a ratio fallback.

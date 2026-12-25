@@ -70,7 +70,7 @@ public struct AppUsageMonitor: Sendable {
             return ProcessReading(
                 pid: task.pid,
                 startTime: usage.ri_proc_start_abstime,
-                executablePath: NativeMetricReaders.readProcessIdentity(pid: task.pid).executablePath,
+                executablePath: NativeMetricReaders.readExecutablePath(pid: task.pid),
                 // What Activity Monitor shows as Memory. Resident size would count shared memory once per helper.
                 memoryBytes: Int64(clamping: usage.ri_phys_footprint),
                 cpuNanoseconds: task.cpuNanoseconds

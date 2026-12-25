@@ -8,7 +8,6 @@ struct MetricCounterReaders: Sendable {
     var cpuTicks: @Sendable () -> CPUTicks? = { NativeMetricReaders.readCPUTicks() }
     var networkBytes: @Sendable () -> (bytesIn: UInt64, bytesOut: UInt64) = { NativeMetricReaders.readNetworkBytes() }
     var diskIOBytes: @Sendable () -> (read: UInt64, write: UInt64) = { NativeMetricReaders.readDiskIOBytes() }
-    var processTaskStats: @Sendable () -> [NativeMetricReaders.ProcessTaskRaw] = { NativeMetricReaders.readProcessTaskStats() }
 }
 
 /// Stateful native macOS system metrics sampler backed by Mach, Darwin, IOKit, and libproc APIs.
@@ -19,26 +18,23 @@ public final class SystemMetricsSampler: Sendable {
         var lastCPUTicks: CPUTicks?
         var lastNetworkBytes: (bytesIn: UInt64, bytesOut: UInt64)?
         var lastDiskBytes: (read: UInt64, write: UInt64)?
-        var lastProcessCPUNanos: [Int32: UInt64]?
     }
 
-    let topProcessLimit: Int
     let readers: MetricCounterReaders
     private let state: Mutex<SamplerState>
 
-    public convenience init(topProcessLimit: Int = 5) {
-        self.init(topProcessLimit: topProcessLimit, readers: MetricCounterReaders())
+    public convenience init() {
+        self.init(readers: MetricCounterReaders())
     }
 
-    init(topProcessLimit: Int = 5, readers: MetricCounterReaders) {
-        self.topProcessLimit = max(1, topProcessLimit)
+    init(readers: MetricCounterReaders) {
         self.readers = readers
         self.state = Mutex(SamplerState())
     }
 
     /// Returns a sampler with the same configuration and its own, still empty, baselines.
     func isolatedCopy() -> SystemMetricsSampler {
-        SystemMetricsSampler(topProcessLimit: topProcessLimit, readers: readers)
+        SystemMetricsSampler(readers: readers)
     }
 
     /// Captures initial counter baselines so the next `sample()` call yields accurate deltas immediately.
@@ -47,20 +43,12 @@ public final class SystemMetricsSampler: Sendable {
         let cpuTicks = readers.cpuTicks()
         let netBytes = readers.networkBytes()
         let diskBytes = readers.diskIOBytes()
-        let procTasks = readers.processTaskStats()
-
-        var procMap: [Int32: UInt64] = [:]
-        procMap.reserveCapacity(procTasks.count)
-        for task in procTasks {
-            procMap[task.pid] = task.cpuNanoseconds
-        }
 
         state.withLock { s in
             s.lastTimestampNanos = nowNanos
             s.lastCPUTicks = cpuTicks
             s.lastNetworkBytes = netBytes
             s.lastDiskBytes = diskBytes
-            s.lastProcessCPUNanos = procMap
         }
     }
 
@@ -76,13 +64,6 @@ public final class SystemMetricsSampler: Sendable {
         let currentDisk = readers.diskIOBytes()
         let battery = NativeMetricReaders.readBattery()
         let thermal = ThermalLevel(processInfoState: ProcessInfo.processInfo.thermalState)
-        let currentProcs = readers.processTaskStats()
-
-        var currentProcMap: [Int32: UInt64] = [:]
-        currentProcMap.reserveCapacity(currentProcs.count)
-        for task in currentProcs {
-            currentProcMap[task.pid] = task.cpuNanoseconds
-        }
 
         let previous = state.withLock { s -> SamplerState in
             let prev = s
@@ -90,7 +71,6 @@ public final class SystemMetricsSampler: Sendable {
             s.lastCPUTicks = currentCPUTicks
             s.lastNetworkBytes = currentNet
             s.lastDiskBytes = currentDisk
-            s.lastProcessCPUNanos = currentProcMap
             return prev
         }
 
@@ -175,13 +155,6 @@ public final class SystemMetricsSampler: Sendable {
             totalBytesWritten: currentDisk.write
         )
 
-        // Top Processes — compute deltas for all processes, then resolve path/name only for top candidates.
-        let topProcesses = buildTopProcesses(
-            current: currentProcs,
-            previousMap: previous.lastProcessCPUNanos,
-            elapsedSeconds: elapsedSeconds
-        )
-
         return SystemMetricsSnapshot(
             timestamp: nowDate,
             cpu: cpu,
@@ -189,71 +162,8 @@ public final class SystemMetricsSampler: Sendable {
             network: network,
             diskIO: diskIO,
             battery: battery,
-            thermal: thermal,
-            topProcesses: topProcesses
+            thermal: thermal
         )
-    }
-
-    private func buildTopProcesses(
-        current: [NativeMetricReaders.ProcessTaskRaw],
-        previousMap: [Int32: UInt64]?,
-        elapsedSeconds: Double
-    ) -> [ProcessSample] {
-        guard !current.isEmpty else { return [] }
-
-        struct Candidate {
-            let pid: Int32
-            let cpuPercent: Double
-            let memoryBytes: Int64
-        }
-
-        var candidates: [Candidate] = []
-        candidates.reserveCapacity(current.count)
-
-        for entry in current {
-            let cpuPercent: Double
-            if let prevMap = previousMap, let prevNanos = prevMap[entry.pid], elapsedSeconds > 0 {
-                cpuPercent = MetricsMath.processCPUPercent(
-                    previousNanoseconds: prevNanos,
-                    currentNanoseconds: entry.cpuNanoseconds,
-                    elapsedSeconds: elapsedSeconds
-                )
-            } else {
-                cpuPercent = 0
-            }
-
-            candidates.append(
-                Candidate(
-                    pid: entry.pid,
-                    cpuPercent: cpuPercent,
-                    memoryBytes: entry.memoryBytes
-                )
-            )
-        }
-
-        candidates.sort { lhs, rhs in
-            if lhs.cpuPercent != rhs.cpuPercent {
-                return lhs.cpuPercent > rhs.cpuPercent
-            }
-            if lhs.memoryBytes != rhs.memoryBytes {
-                return lhs.memoryBytes > rhs.memoryBytes
-            }
-            return lhs.pid < rhs.pid
-        }
-
-        let selected = candidates.prefix(topProcessLimit)
-        let rawReadings: [RawProcessReading] = selected.map { candidate in
-            let identity = NativeMetricReaders.readProcessIdentity(pid: candidate.pid)
-            return RawProcessReading(
-                pid: candidate.pid,
-                name: identity.name,
-                executablePath: identity.executablePath,
-                cpuPercent: candidate.cpuPercent,
-                memoryBytes: candidate.memoryBytes
-            )
-        }
-
-        return MetricsMath.normalizeProcessSamples(rawReadings, limit: topProcessLimit)
     }
 }
 
