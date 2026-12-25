@@ -21,3 +21,5 @@
 
 - Never run a real clean, uninstall or Trash action, and never quit the user's apps. To look at the app, use a debug
   build with `SWEEPIT_DEMO=1`.
+- The one exception is `scripts/real-clean-test.sh`, which cleans only made-up files in a throwaway macOS account. It
+  asks for the user's Mac password, so run it only when the user asks for it.
