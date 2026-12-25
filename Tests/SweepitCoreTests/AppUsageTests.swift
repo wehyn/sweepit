@@ -316,21 +316,38 @@ struct AppQuitterTests {
         let foo = app([instance])
         quitter.requestForceQuit(foo)
         #expect(quitter.pendingForceQuit == nil)
+        // Not without a normal quit first.
+        #expect(quitter.confirmForceQuit(foo) == nil)
 
         await quitter.quit(foo)?.value
         #expect(quitter.phase(for: foo) == .stillOpen)
-        #expect(quitter.confirmForceQuit() == nil)
 
         quitter.requestForceQuit(foo)
         quitter.cancelForceQuit()
-        #expect(quitter.confirmForceQuit() == nil)
+        #expect(quitter.pendingForceQuit == nil)
+        #expect(quitter.phase(for: foo) == .stillOpen)
         #expect(fake.forceQuits.isEmpty)
 
         quitter.requestForceQuit(foo)
         #expect(quitter.pendingForceQuit == foo)
-        await quitter.confirmForceQuit()?.value
+        await quitter.confirmForceQuit(foo)?.value
+        #expect(quitter.pendingForceQuit == nil)
         #expect(fake.forceQuits == [instance.pid])
         #expect(quitter.phase(for: foo) == .closed)
+        #expect(quitter.confirmForceQuit(foo) == nil)
+    }
+
+    @Test("Force quit works even if the dialog closes before its button acts")
+    func confirmsAfterDialogClosed() async throws {
+        fake.open = [instance.pid: instance]
+        fake.closesOnQuit = false
+        let quitter = makeQuitter()
+        await quitter.quit(app([instance]))?.value
+        quitter.requestForceQuit(app([instance]))
+        let asked = try #require(quitter.pendingForceQuit)
+        quitter.cancelForceQuit()
+        await quitter.confirmForceQuit(asked)?.value
+        #expect(fake.forceQuits == [instance.pid])
     }
 
     @Test("Withdraws the force quit question once the app has closed by itself")
@@ -356,7 +373,8 @@ struct AppQuitterTests {
         await quitter.quit(app([instance]))?.value
         fake.open[newCopy.pid] = newCopy
         quitter.requestForceQuit(app([instance, newCopy]))
-        await quitter.confirmForceQuit()?.value
+        #expect(quitter.pendingForceQuit?.instances == [instance])
+        await quitter.confirmForceQuit(app([instance, newCopy]))?.value
         #expect(fake.forceQuits == [instance.pid])
         #expect(fake.open[newCopy.pid] != nil)
     }
@@ -370,7 +388,7 @@ struct AppQuitterTests {
         let foo = app([instance])
         await quitter.quit(foo)?.value
         quitter.requestForceQuit(foo)
-        await quitter.confirmForceQuit()?.value
+        await quitter.confirmForceQuit(foo)?.value
         #expect(quitter.phase(for: foo) == .failed)
         while quitter.phase(for: foo) != nil { try await Task.sleep(for: .milliseconds(10)) }
     }
@@ -391,7 +409,7 @@ struct AppQuitterTests {
         await quitter.quit(app([instance]))?.value
         quitter.requestForceQuit(app([instance]))
         fake.open = [replacement.pid: replacement]
-        await quitter.confirmForceQuit()?.value
+        await quitter.confirmForceQuit(app([instance]))?.value
         #expect(fake.forceQuits.isEmpty)
         #expect(quitter.phase(for: app([replacement])) == nil)
     }

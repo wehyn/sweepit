@@ -30,7 +30,7 @@ public struct RunningAppHandle {
     }
 }
 
-/// Quits apps on request. Force quitting is a separate step that only `confirmForceQuit()` takes.
+/// Quits apps on request. Force quitting is a separate step that only `confirmForceQuit(_:)` takes.
 @MainActor
 @Observable
 public final class AppQuitter {
@@ -87,9 +87,15 @@ public final class AppQuitter {
     }
 
     public func requestForceQuit(_ app: AppResourceUsage) {
-        guard phase(for: app) == .stillOpen, let attempt = attempts[app.id] else { return }
-        // A copy opened since was never asked to quit, so it must not be forced to.
-        pendingForceQuit = app.limited(to: attempt.instances)
+        guard let app = forceQuittable(app) else { return }
+        pendingForceQuit = app
+    }
+
+    /// The app if it was asked to quit and is still open, limited to the copies that were asked:
+    /// one opened since must not be forced to.
+    private func forceQuittable(_ app: AppResourceUsage) -> AppResourceUsage? {
+        guard phase(for: app) == .stillOpen, let attempt = attempts[app.id] else { return nil }
+        return app.limited(to: attempt.instances)
     }
 
     public func cancelForceQuit() {
@@ -103,10 +109,12 @@ public final class AppQuitter {
         if Set(open).isDisjoint(with: pending.instances) { pendingForceQuit = nil }
     }
 
+    /// Force quits the app the user was asked about. The dialog passes it in, because closing the dialog
+    /// may clear `pendingForceQuit` before its button acts.
     @discardableResult
-    public func confirmForceQuit() -> Task<Void, Never>? {
-        guard let app = pendingForceQuit else { return nil }
+    public func confirmForceQuit(_ app: AppResourceUsage) -> Task<Void, Never>? {
         pendingForceQuit = nil
+        guard let app = forceQuittable(app) else { return nil }
         return end(app, during: .forceQuitting, ifStillOpen: .failed) { $0.forceQuit() }
     }
 

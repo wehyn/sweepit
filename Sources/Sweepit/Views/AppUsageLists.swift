@@ -42,8 +42,8 @@ struct AppMemoryList: View {
                 set: { if !$0 { usage.quitter.cancelForceQuit() } }
             ),
             presenting: usage.quitter.pendingForceQuit
-        ) { _ in
-            Button("Force Quit", role: .destructive) { usage.quitter.confirmForceQuit() }
+        ) { app in
+            Button("Force Quit", role: .destructive) { usage.quitter.confirmForceQuit(app) }
         } message: { app in
             Text("Unsaved changes in \(app.name) will be lost.")
         }
