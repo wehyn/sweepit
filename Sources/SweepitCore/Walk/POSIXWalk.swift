@@ -31,6 +31,13 @@ enum POSIXWalk {
         return .success(st)
     }
 
+    /// Why the folder `path` can't be listed, or `nil` when it can.
+    static func openFailure(_ path: String) -> POSIXFailure? {
+        guard let dir = opendir(path) else { return POSIXFailure(code: errno) }
+        closedir(dir)
+        return nil
+    }
+
     /// Calls `body` with every entry name of `dirPath` except `.` and `..`.
     /// Returns `nil` on success or the `opendir` failure.
     @discardableResult

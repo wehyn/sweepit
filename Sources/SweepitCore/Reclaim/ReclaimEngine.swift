@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Result of a one-off macOS administrator removal request (no persistent helper daemon).
@@ -446,8 +447,10 @@ public struct ReclaimEngine: Sendable {
             _ = try trashHandler(URL(fileURLWithPath: target.path))
             return .removed(.trashed, bytes: before.reclaimableBytes)
         case .delete:
+            let folder = try pathValidator.openParentFolder(of: target)
+            defer { close(folder) }
             do {
-                try FileManager.default.removeItem(atPath: target.path)
+                try AnchoredRemoval.remove(target, in: folder)
                 return .removed(.deleted, bytes: before.reclaimableBytes)
             } catch {
                 // Some of the tree may already be gone.
@@ -727,9 +730,17 @@ public struct ReclaimEngine: Sendable {
         }.value
     }
 
-    /// Stops at the first path that fails. `-x` keeps `rm` off any volume mounted since the checks.
+    /// Stops at the first path that fails. Each folder is entered and compared with where it really is before
+    /// anything in it is removed by name, so a link put in its place during the password prompt is refused.
+    /// `-x` keeps `rm` off any volume mounted since the checks.
     static func adminShellCommand(for paths: [String]) -> String {
-        paths.map { "/bin/rm -rfx -- \(posixSingleQuote($0))" }.joined(separator: " && ")
+        paths.map { path in
+            let folder = (path as NSString).deletingLastPathComponent
+            let real = PathValidator.resolveRealPath(folder) ?? folder
+            let name = "./" + (path as NSString).lastPathComponent
+            return "cd \(posixSingleQuote(real)) && [ \"$(/bin/pwd -P)\" = \(posixSingleQuote(real)) ]"
+                + " && /bin/rm -rfx -- \(posixSingleQuote(name))"
+        }.joined(separator: " && ")
     }
 
     static func posixSingleQuote(_ value: String) -> String {

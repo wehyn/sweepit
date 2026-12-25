@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Runs storage probes concurrently and streams incremental `ScanSnapshot` updates.
 public struct ScanEngine: Sendable {
@@ -27,28 +28,36 @@ public struct ScanEngine: Sendable {
                 let start = Date()
                 var collected: [ScanItem] = []
                 var completed = 0
+                var unfinished = 0
                 let total = probes.count
 
-                await withTaskGroup(of: [ScanItem].self) { group in
+                await withTaskGroup(of: (items: [ScanItem], isUnfinished: Bool).self) { group in
                     for probe in probes {
                         group.addTask {
+                            let sawUnreadable = Mutex(false)
+                            var walker = walker
+                            walker.onUnreadable = { sawUnreadable.withLock { $0 = true } }
                             do {
                                 try Task.checkCancellation()
-                                return try await probe.run(walker: walker, environment: environment)
+                                let items = try await probe.run(walker: walker, environment: environment)
+                                // Items that were found show their own unreadable folders.
+                                return (items, items.isEmpty && sawUnreadable.withLock { $0 })
                             } catch {
-                                return []
+                                return ([], true)
                             }
                         }
                     }
 
-                    for await probeItems in group {
+                    for await result in group {
                         if Task.isCancelled { break }
                         completed += 1
-                        collected.append(contentsOf: probeItems)
+                        collected.append(contentsOf: result.items)
+                        if result.isUnfinished { unfinished += 1 }
                         let snapshot = ScanSnapshot(
                             items: Self.sortItems(collected),
                             completedProbes: completed,
                             totalProbes: total,
+                            unfinishedProbes: unfinished,
                             isComplete: completed == total,
                             scannedAt: Date(),
                             durationSeconds: Date().timeIntervalSince(start)

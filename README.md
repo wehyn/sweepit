@@ -11,9 +11,10 @@ Built from scratch in Swift 6 and SwiftUI for macOS 15+. Uses Liquid Glass on ma
   - **Safe only** and **Add Review** select whole groups. The **Trash** is only ever emptied when you tick it yourself, and that is for good.
   - **Project build folders** (`node_modules`, `.build`, `target`, `DerivedData`, `.next`, `dist`/`build`, `Pods`, `.gradle`) in projects idle 14+ days, including coding-agent worktrees (`~/.t3`, `~/.codex`, `~/.cursor`), moved to Trash. Idle time is judged for the whole git repository. `build` counts only when the project's `.gitignore` lists it, and names like `dist`, `target` and `Pods` only next to their project file (`package.json`, `Cargo.toml`, `Podfile`).
   - **App-specific leftovers**: editor extension downloads, old Claude Code versions, updater downloads, app graphics caches, nvm downloads (Safe); Zen/Firefox site caches and unused Node versions (Review).
+  - **Unrecognized caches** (Review): folders in `~/Library/Caches` and `~/.cache` that don't belong to a known app or tool, because some programs keep more than a cache there.
   - **Costly to get back** (Review): the pnpm store, downloaded tools and models such as Playwright browsers, and simulator devices go to the Trash; simulator runtimes ask for your password and are deleted for good.
   - Anything a running app or process is using is skipped, including tools started by `npx` or `uvx`.
-  - Optional **low-space alert** (off by default) that notifies once when free space drops below 10/20/50 GB.
+  - Optional **low-space alert** (off by default) that notifies once when free space, read every minute, drops below 10/20/50 GB.
 - **Applications** — Installed apps by size and last use, with leftover-aware uninstall.
 - **Disk map** — Treemap of what uses space.
 - **Activity** — Past cleanups and a 30-day trend of free space, recorded locally after each scan (`~/Library/Application Support/Sweepit/history.json`, ~90 days, at most hourly; Settings → Storage history deletes it).

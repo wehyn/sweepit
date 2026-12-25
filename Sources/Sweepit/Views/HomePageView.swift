@@ -35,6 +35,14 @@ struct HomePageView: View {
                 if hasItems {
                     reclaimableCaption
                     tierRows
+                    // The access banner already says so.
+                    if let unfinishedText, !model.shouldShowFDABanner {
+                        Text(unfinishedText)
+                            .font(.subheadline)
+                            .foregroundStyle(SweepitColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, SweepitTokens.headingInset)
+                    }
                 } else {
                     emptyOrScanningCard
                 }
@@ -120,6 +128,15 @@ struct HomePageView: View {
         .disabled(isEmpty)
     }
 
+    /// Said whenever a check could not look, so its silence is not taken for "nothing there".
+    private var unfinishedText: String? {
+        let count = model.scanSnapshot.unfinishedProbes
+        guard count > 0, !model.isScanning else { return nil }
+        let checks = count == 1 ? "1 check" : "\(count) checks"
+        let advice = model.fdaStatus == .denied ? " Turn on Full Disk Access in System Settings to include it." : ""
+        return "\(checks) couldn't finish, so there may be more to clean.\(advice)"
+    }
+
     // MARK: - Empty and first scan
 
     private var emptyOrScanningCard: some View {
@@ -142,6 +159,13 @@ struct HomePageView: View {
                         .padding(.bottom, 24)
                     }
                 }
+            } else if let unfinishedText {
+                PanelMessage(
+                    systemImage: "exclamationmark",
+                    color: SweepitColor.review,
+                    title: "Couldn't check everything",
+                    message: unfinishedText
+                )
             } else {
                 PanelMessage(
                     systemImage: "checkmark",

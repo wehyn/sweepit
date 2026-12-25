@@ -13,6 +13,7 @@ public struct AppSupportCachesProbe: StorageProbe {
     public init() {}
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+        walker.reportIfUnreadable(environment.homePath("Library/Application Support"))
         let matched = try await environment.appSupportDirectories(tier: .safe)
         guard !matched.isEmpty else { return [] }
 
@@ -35,9 +36,9 @@ public struct AppSupportCachesProbe: StorageProbe {
                 try Task.checkCancellation()
                 let summary = try walker.measure(at: dir.path)
                 permissionErrors += summary.permissionErrorCount
-                guard summary.allocatedBytes > 0 else { continue }
+                guard summary.reclaimableBytes > 0 else { continue }
 
-                totalBytes += summary.allocatedBytes
+                totalBytes += summary.reclaimableBytes
                 totalItemCount += summary.itemCount
                 if let mod = summary.mostRecentModificationDate {
                     newestDate = newestDate.map { max($0, mod) } ?? mod
@@ -49,7 +50,7 @@ public struct AppSupportCachesProbe: StorageProbe {
                         title: AppSupportCacheRules.conciseRelativeTitle(dir.relativePathBelowApp),
                         bundleIdentifierHint: identity.bundleID,
                         path: dir.path,
-                        bytes: summary.allocatedBytes,
+                        bytes: summary.reclaimableBytes,
                         itemCount: summary.itemCount,
                         lastModified: summary.mostRecentModificationDate
                     )
@@ -108,6 +109,7 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
     public init() {}
 
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+        walker.reportIfUnreadable(environment.homePath("Library/Application Support"))
         let matched = try await environment.appSupportDirectories(tier: .review)
         guard !matched.isEmpty else { return [] }
 
@@ -123,11 +125,11 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
             try Task.checkCancellation()
             let summary = try walker.measure(at: dir.path)
             permissionErrors += summary.permissionErrorCount
-            guard summary.allocatedBytes >= environment.minimumReportedBytes else { continue }
+            guard summary.reclaimableBytes >= environment.minimumReportedBytes else { continue }
 
             let identity = resolver.resolve(folderName: dir.appFolderName)
             matchedApps.insert(dir.appFolderName)
-            totalBytes += summary.allocatedBytes
+            totalBytes += summary.reclaimableBytes
             totalItemCount += summary.itemCount
             if let mod = summary.mostRecentModificationDate {
                 newestDate = newestDate.map { max($0, mod) } ?? mod
@@ -142,7 +144,7 @@ public struct AppSupportServiceWorkersProbe: StorageProbe {
                     title: childTitle,
                     bundleIdentifierHint: identity.bundleID,
                     path: dir.path,
-                    bytes: summary.allocatedBytes,
+                    bytes: summary.reclaimableBytes,
                     itemCount: summary.itemCount,
                     lastModified: summary.mostRecentModificationDate
                 )

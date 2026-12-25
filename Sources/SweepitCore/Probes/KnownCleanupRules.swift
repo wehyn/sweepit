@@ -308,13 +308,13 @@ public struct KnownCleanupProbe: StorageProbe {
             try Task.checkCancellation()
             let summary = try walker.measure(at: target.path)
             permissionErrors += summary.permissionErrorCount
-            guard summary.allocatedBytes >= environment.minimumReportedBytes else { continue }
+            guard summary.reclaimableBytes >= environment.minimumReportedBytes else { continue }
             children.append(ScanChildItem(
                 id: "\(id)::\(target.path)",
                 title: target.title,
                 bundleIdentifierHint: target.bundleIDHint,
                 path: target.path,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: summary.itemCount,
                 lastModified: summary.mostRecentModificationDate
             ))

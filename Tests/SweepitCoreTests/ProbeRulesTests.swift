@@ -209,6 +209,22 @@ struct UserCacheRuleTests {
         #expect(!HomeCacheRules.safeDirectoryNames.contains(name))
     }
 
+    @Test("Only caches of known apps and tools are Safe", arguments: [
+        ("com.example.app", true), ("com.example.app.ShipIt", true), ("Yarn", true), ("CocoaPods", true),
+        ("Mozilla", true), ("Google/Earth", true), ("Some Editor", true), ("some-editor-updater", true),
+        ("xyz.example.editor.ShipIt", true), ("t3code-updater", true),
+        ("rclone", false), ("deno", false), ("Deno", false), ("my-notes", false), ("unknown-updater", false)
+    ])
+    func unrecognized(folder: String, isSafe: Bool) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        try f.installApp("Applications/Some Editor.app", bundleID: "xyz.example.editor")
+        try f.write("Library/Caches/\(folder)/data")
+        let item = try #require(await f.run(OtherUserCachesProbe()).first)
+        #expect(item.id == (isSafe ? "other-user-caches" : "user-cache-unrecognized"))
+        #expect(item.risk == (isSafe ? .safe : .review))
+        #expect(item.movesToTrash(trashReviewItems: true) == !isSafe)
+    }
+
     @Test("App caches and downloads are separate items with their own totals")
     func separateItems() async throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -321,6 +337,60 @@ struct HardLinkedPackageTests {
         let own = try f.write("dev/app/node_modules/own.js")
         let item = try #require(await f.run(ProjectArtifactsProbe()).first)
         #expect(try item.bytes == DirectoryWalker().measure(at: own).allocatedBytes)
+    }
+}
+
+@Suite("Honest scan results")
+struct HonestScanTests {
+    @Test("Files also linked from elsewhere don't count, because deleting them frees nothing")
+    func hardLinks() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let places: [(path: String, probe: any StorageProbe)] = [
+            ("Library/Logs/a.log", OldUserLogsProbe()),
+            ("Library/Developer/CoreSimulator/Devices/A/data", SimulatorRuntimesProbe()),
+            ("Downloads/a.dmg", DownloadsInstallersProbe()),
+            ("Library/Application Support/MobileSync/Backup/A/data", IOSBackupsProbe()),
+            ("Library/Application Support/One/GPUCache/x", AppSupportCachesProbe()),
+            ("Library/Application Support/One/Service Worker/x", AppSupportServiceWorkersProbe()),
+            (".nvm/.cache/node.tar", KnownCleanupProbe(kind: .nvmDownloads))
+        ]
+        for (index, place) in places.enumerated() {
+            let file = try f.write(place.path, idleDays: 30)
+            #expect(try await f.run(place.probe).count == 1, "\(place.path)")
+            try f.hardLink(file, "kept/\(index)")
+            #expect(try await f.run(place.probe).isEmpty, "\(place.path)")
+        }
+    }
+
+    private struct FailingProbe: StorageProbe {
+        let id = "failing"
+        func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+            throw CocoaError(.fileReadUnknown)
+        }
+    }
+
+    @Test("A failed check is counted instead of passing for an empty one")
+    func failedProbe() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let snapshot = await ScanEngine(probes: [FailingProbe(), TrashProbe()], environment: f.env).scan()
+        #expect(snapshot.isComplete)
+        #expect(snapshot.items.isEmpty)
+        #expect(snapshot.unfinishedProbes == 1)
+    }
+
+    @Test("Folders that can't be read are counted; missing ones are not", arguments: [
+        ".Trash", "Library/Caches", ".cache", "Downloads"
+    ])
+    func unreadable(folder: String) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let engine = ScanEngine(probes: BuiltInProbes.all(), environment: f.env)
+        #expect(await engine.scan().unfinishedProbes == 0)
+
+        let path = f.env.homePath(folder)
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        #expect(chmod(path, 0) == 0)
+        defer { chmod(path, 0o755) }
+        #expect(await engine.scan().unfinishedProbes > 0)
     }
 }
 

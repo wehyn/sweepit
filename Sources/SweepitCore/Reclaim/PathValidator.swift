@@ -351,6 +351,15 @@ public struct PathValidator: Sendable {
         )
     }
 
+    /// Opens the folder `target` sits in without following a link anywhere below the home or system root.
+    /// The caller closes the result.
+    func openParentFolder(of target: ValidatedTarget) throws -> Int32 {
+        try AnchoredRemoval.openFolder(
+            (target.path as NSString).deletingLastPathComponent,
+            below: boundaryAnchor(for: target.path, scopeRoot: target.scopeRoot)
+        )
+    }
+
     // MARK: - Default Scopes
 
     /// Allowed removal boundaries corresponding directly to Sweepit's verified built-in probes.

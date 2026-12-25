@@ -12,7 +12,8 @@ public enum HomeCacheRules {
         case review
     }
 
-    /// Top-level `~/.cache` directories known to be regenerating package/tool caches.
+    /// Top-level `~/.cache` directories known to be regenerating package/tool caches. Not `deno`, which also
+    /// keeps the `localStorage` and local databases of scripts there.
     public static let safeDirectoryNames: Set<String> = [
         "uv",
         "pip",
@@ -25,7 +26,6 @@ public enum HomeCacheRules {
         "yarn",
         "pnpm",
         "npm",
-        "deno",
         "bun",
         "gh",
         "yt-dlp",
