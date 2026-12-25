@@ -43,6 +43,36 @@ struct AppUsageGroupingTests {
         #expect(result.otherMemoryBytes == 1)
     }
 
+    @Test("Simulator has its own row next to Xcode; other apps inside Xcode don't", arguments: [
+        ("Simulator", "Contents/Developer/Applications/Simulator.app", "com.apple.iphonesimulator"),
+        ("DeviceHub", "Contents/Applications/DeviceHub.app", "com.apple.dt.Devices")
+    ])
+    func separatesSimulator(name: String, location: String, id: String) throws {
+        let xcode = "/Applications/Xcode.app"
+        let simulator = "\(xcode)/\(location)"
+        let instruments = xcode + "/Contents/Applications/Instruments.app"
+        let processes = [process(1, xcode + "/Contents/MacOS/Xcode", 1_000),
+                         process(2, "\(simulator)/Contents/MacOS/\(name)", 300),
+                         process(3, simulator + "/Contents/XPCServices/Helper.xpc/Contents/MacOS/Helper", 20),
+                         process(4, instruments + "/Contents/MacOS/Instruments", 50)]
+        let simulatorApp = running(2, name, simulator, id: id)
+        let result = snapshot(processes, [running(1, "Xcode", xcode, id: "com.apple.dt.Xcode"), simulatorApp,
+                                          running(4, "Instruments", instruments, id: "com.apple.dt.Instruments")])
+        #expect(result.apps.count == 2)
+        let xcodeRow = try #require(result.apps.first { $0.name == "Xcode" })
+        let simulatorRow = try #require(result.apps.first { $0.name == name })
+        #expect(xcodeRow.memoryBytes == 1_050)
+        #expect(simulatorRow.memoryBytes == 320)
+        // Quitting one leaves the other open.
+        #expect(xcodeRow.instances.map(\.pid) == [1])
+        #expect(simulatorRow.instances.map(\.pid) == [2])
+        #expect(simulatorRow.canQuit)
+
+        // Without a path, for example after Xcode was updated while open.
+        let withoutPath = snapshot([processes[0], process(2, nil, 300)], [running(1, "Xcode", xcode), simulatorApp])
+        #expect(withoutPath.apps.first { $0.name == name }?.memoryBytes == 300)
+    }
+
     @Test("Command-line tools, daemons and tools of an app that isn't open are other processes")
     func leavesOutProcessesWithoutApp() {
         let result = snapshot(

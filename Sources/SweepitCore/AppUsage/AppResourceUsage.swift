@@ -137,8 +137,12 @@ public enum AppProtection {
 }
 
 public enum AppUsageGrouping {
+    /// Apps inside Xcode that people know as apps of their own: Simulator, and Device Hub, which runs
+    /// the simulators from Xcode 27 on.
+    private static let separateBundleIDs: Set<String> = ["com.apple.iphonesimulator", "com.apple.dt.devices"]
+
     /// Adds up processes per app. A process belongs to the outermost running app whose bundle contains
-    /// its executable. The app has to be running: command-line tools inside Xcode, for example, are not
+    /// its executable, except that Simulator is kept apart from Xcode. The app has to be running: command-line tools inside Xcode, for example, are not
     /// Xcode being open. Helpers outside the bundle, such as Safari's web pages, count as other
     /// processes, because macOS has no public way to tell which app they work for.
     public static func snapshot(
@@ -149,6 +153,7 @@ public enum AppUsageGrouping {
         let processByPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         var appsByRoot: [String: [RunningApp]] = [:]
         var rootByPID: [Int32: String] = [:]
+        var separateRoots: Set<String> = []
         for app in runningApps {
             guard let process = processByPID[app.pid],
                   let root = bundleRoot(of: app, executablePath: process.executablePath),
@@ -157,6 +162,7 @@ public enum AppUsageGrouping {
             else { continue }
             appsByRoot[root, default: []].append(app)
             rootByPID[app.pid] = root
+            if let id = app.bundleID, separateBundleIDs.contains(id.lowercased()) { separateRoots.insert(root) }
         }
 
         var usage: [String: (memory: Int64, cpu: Double)] = [:]
@@ -164,8 +170,10 @@ public enum AppUsageGrouping {
         var otherCPU = 0.0
         for process in processes {
             let cpu = cpuPercent(process)
-            let owner = ancestors(of: process.executablePath ?? rootByPID[process.pid].map { $0 + "/" } ?? "")
-                .first { appsByRoot[$0] != nil } ?? rootByPID[process.pid]
+            let folders = ancestors(of: process.executablePath ?? rootByPID[process.pid].map { $0 + "/" } ?? "")
+            let owner = folders.first(where: separateRoots.contains)
+                ?? folders.first { appsByRoot[$0] != nil }
+                ?? rootByPID[process.pid]
             if let owner {
                 usage[owner, default: (0, 0)].memory += process.memoryBytes
                 usage[owner, default: (0, 0)].cpu += cpu
