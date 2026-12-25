@@ -22,8 +22,8 @@ Built from scratch in Swift 6 and SwiftUI for macOS 15+. Uses Liquid Glass on ma
 ## Development
 
 ```bash
-# Run unit tests (SweepitCore)
-swift test
+# Build everything with warnings as errors and run the unit tests
+./scripts/check.sh
 
 # Build and launch from the menu bar
 swift run Sweepit
