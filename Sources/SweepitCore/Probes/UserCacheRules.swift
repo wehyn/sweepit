@@ -57,6 +57,27 @@ public enum UserCacheRules {
         return (bundleIDs, [folder] + (alias.map { [$0.displayName] } ?? []))
     }
 
+    /// Lowercased names of tools that keep a plain cache in `~/Library/Caches`, besides those that also use
+    /// `~/.cache` (`HomeCacheRules.safeDirectoryNames`).
+    private static let toolCacheNames: Set<String> = [
+        "cocoapods", "composer", "goimports", "golangci-lint", "gopls", "node-gyp"
+    ]
+
+    /// Suffixes of the download folders that app updaters keep beside an app's own cache.
+    private static let updaterSuffixes = [".ShipIt", "-updater"]
+
+    /// `true` when the folder's name says which app or tool it belongs to and that it is a cache. Anything else
+    /// may be the only copy of something, so it is never deleted for good by default.
+    static func isRecognized(_ relative: String, resolver: AppSupportAppResolver) -> Bool {
+        let parts = relative.split(separator: "/").map(String.init)
+        guard let first = parts.first, let folder = parts.last else { return false }
+        if vendorBundleIDPrefixes[first.lowercased()] != nil { return true }
+        let name = folder.lowercased()
+        if toolCacheNames.contains(name) || HomeCacheRules.safeDirectoryNames.contains(name) { return true }
+        let owners = [folder] + updaterSuffixes.filter(folder.hasSuffix).map { String(folder.dropLast($0.count)) }
+        return owners.contains(where: resolver.recognizes)
+    }
+
     static func bundleID(forRelativePath relative: String) -> String? {
         vendorBundleIDs[relative]
     }

@@ -209,6 +209,24 @@ struct UserCacheRuleTests {
         #expect(!HomeCacheRules.safeDirectoryNames.contains(name))
     }
 
+    @Test("Only caches of known apps and tools are Safe", arguments: [
+        ("com.example.app", true), ("com.example.app.ShipIt", true), ("Yarn", true), ("CocoaPods", true),
+        ("Mozilla", true), ("Google/Earth", true), ("Some Editor", true), ("some-editor-updater", true),
+        ("xyz.example.editor.ShipIt", true), ("t3code-updater", true),
+        ("SomeEditor", true), ("cursor", true), ("some-v2", false), ("some-editor-dev", false), ("arc", false), ("signal", false),
+        ("rclone", false), ("deno", false), ("Deno", false), ("my-notes", false), ("unknown-updater", false)
+    ])
+    func unrecognized(folder: String, isSafe: Bool) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        try f.installApp("Applications/Some Editor.app", bundleID: "xyz.example.editor")
+        try f.installApp("Applications/Cursor Editor.app", bundleID: "com.todesktop.230313mzl4w4u92")
+        try f.write("Library/Caches/\(folder)/data")
+        let item = try #require(await f.run(OtherUserCachesProbe()).first)
+        #expect(item.id == (isSafe ? "other-user-caches" : "user-cache-unrecognized"))
+        #expect(item.risk == (isSafe ? .safe : .review))
+        #expect(item.movesToTrash(trashReviewItems: true) == !isSafe)
+    }
+
     @Test("App caches and downloads are separate items with their own totals")
     func separateItems() async throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -321,6 +339,91 @@ struct HardLinkedPackageTests {
         let own = try f.write("dev/app/node_modules/own.js")
         let item = try #require(await f.run(ProjectArtifactsProbe()).first)
         #expect(try item.bytes == DirectoryWalker().measure(at: own).allocatedBytes)
+    }
+}
+
+@Suite("Honest scan results")
+struct HonestScanTests {
+    @Test("Files also linked from elsewhere don't count, because deleting them frees nothing")
+    func hardLinks() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let places: [(path: String, probe: any StorageProbe)] = [
+            ("Library/Logs/a.log", OldUserLogsProbe()),
+            ("Library/Developer/CoreSimulator/Devices/A/data", SimulatorRuntimesProbe()),
+            ("Downloads/a.dmg", DownloadsInstallersProbe()),
+            ("Library/Application Support/MobileSync/Backup/A/data", IOSBackupsProbe()),
+            ("Library/Application Support/One/GPUCache/x", AppSupportCachesProbe()),
+            ("Library/Application Support/One/Service Worker/x", AppSupportServiceWorkersProbe()),
+            (".nvm/.cache/node.tar", KnownCleanupProbe(kind: .nvmDownloads))
+        ]
+        for (index, place) in places.enumerated() {
+            let file = try f.write(place.path, idleDays: 30)
+            #expect(try await f.run(place.probe).count == 1, "\(place.path)")
+            try f.hardLink(file, "kept/\(index)")
+            #expect(try await f.run(place.probe).isEmpty, "\(place.path)")
+        }
+    }
+
+    private struct FailingProbe: StorageProbe {
+        let id = "failing"
+        func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
+            throw CocoaError(.fileReadUnknown)
+        }
+    }
+
+    @Test("A failed check is counted instead of passing for an empty one")
+    func failedProbe() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let snapshot = await ScanEngine(probes: [FailingProbe(), TrashProbe()], environment: f.env).scan()
+        #expect(snapshot.isComplete)
+        #expect(snapshot.items.isEmpty)
+        #expect(snapshot.unfinishedProbes == 1)
+    }
+
+    @Test("Folders that can't be read are counted; missing ones are not", arguments: [
+        ".Trash", "Library/Caches", ".cache", "Downloads"
+    ])
+    func unreadable(folder: String) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let engine = ScanEngine(probes: BuiltInProbes.all(), environment: f.env)
+        #expect(await engine.scan().unfinishedProbes == 0)
+
+        let path = f.env.homePath(folder)
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        #expect(chmod(path, 0) == 0)
+        defer { chmod(path, 0o755) }
+        #expect(await engine.scan().unfinishedProbes > 0)
+    }
+}
+
+@Suite("Unreadable folders beside readable ones")
+struct PartlyUnreadableTests {
+    @Test("A folder that could not be read is reported although the same check found something else", arguments: [
+        "Library/Caches/rclone", "Library/Caches/Google", ".cache/locked", "dev", "Documents",
+        "Library/Application Support/Two", "Library/Application Support/Firefox/Profiles", ".nvm/versions/node",
+        ".nvm", ".vscode/extensions", ".cursor/extensions", ".local/share/claude/versions"
+    ])
+    func reported(folder: String) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        for readable in ["Library/Caches/com.example.app", ".cache/pip", "Library/Application Support/One/GPUCache"] {
+            try f.write(readable + "/data")
+        }
+        try f.write(folder + "/data")
+        // An unreadable folder that an item does show must not hide the other one.
+        let shown = f.env.homePath("Library/Caches/com.example.app/locked")
+        try f.write(at: shown + "/data")
+        #expect(chmod(shown, 0) == 0)
+        defer { chmod(shown, 0o755) }
+        let engine = ScanEngine(probes: BuiltInProbes.all(), environment: f.env)
+        let before = await engine.scan()
+        #expect(before.unfinishedProbes == 0)
+
+        let path = f.env.homePath(folder)
+        #expect(chmod(path, 0) == 0)
+        defer { chmod(path, 0o755) }
+        let after = await engine.scan()
+        #expect(after.unfinishedProbes > 0)
+        #expect(after.items.count >= 3)
     }
 }
 

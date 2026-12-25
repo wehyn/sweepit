@@ -2,8 +2,8 @@ import Foundation
 import SweepitCore
 import UserNotifications
 
-/// Lets the banner show while Sweepit's panel is open. The check runs on status refreshes, which
-/// usually happen with the panel frontmost, where macOS would otherwise suppress the banner.
+/// Lets the banner show while Sweepit's panel is open. The check also runs when the panel opens, and
+/// while it is frontmost macOS would otherwise suppress the banner.
 /// Stateless, so sharing one instance across threads is safe.
 private final class ForegroundNotificationPresenter: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared = ForegroundNotificationPresenter()
@@ -54,7 +54,7 @@ enum LowSpaceNotifier {
 // MARK: - Low-space alert
 
 extension AppModel {
-    /// Runs on the existing status refresh (`refreshStatus`), not on a timer of its own.
+    /// Runs after every reading of free space.
     func checkLowSpaceAlert() {
         guard insights.lowSpaceAlertEnabled, volume.totalBytes > 0 else { return }
         let threshold = insights.lowSpaceThreshold

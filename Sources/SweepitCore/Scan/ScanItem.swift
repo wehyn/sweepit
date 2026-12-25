@@ -137,6 +137,8 @@ public struct ScanSnapshot: Equatable, Sendable {
     public let items: [ScanItem]
     public let completedProbes: Int
     public let totalProbes: Int
+    /// Checks that failed, or found nothing because they weren't allowed to look. There may be more to clean.
+    public let unfinishedProbes: Int
     public let isComplete: Bool
     public let scannedAt: Date
     public let durationSeconds: TimeInterval
@@ -145,6 +147,7 @@ public struct ScanSnapshot: Equatable, Sendable {
         items: [ScanItem],
         completedProbes: Int,
         totalProbes: Int,
+        unfinishedProbes: Int = 0,
         isComplete: Bool,
         scannedAt: Date = Date(),
         durationSeconds: TimeInterval = 0
@@ -152,6 +155,7 @@ public struct ScanSnapshot: Equatable, Sendable {
         self.items = items
         self.completedProbes = completedProbes
         self.totalProbes = totalProbes
+        self.unfinishedProbes = unfinishedProbes
         self.isComplete = isComplete
         self.scannedAt = scannedAt
         self.durationSeconds = durationSeconds

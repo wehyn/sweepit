@@ -120,6 +120,7 @@ final class AppModel {
     let runningBundleIDsProvider: @Sendable () -> Set<String>
     let runningAppNamesProvider: @Sendable () -> Set<String>
     private var scanTask: Task<Void, Never>?
+    private var volumeTask: Task<Void, Never>?
     private var cleanTask: Task<Void, Never>?
     /// Checks for open apps before the confirmation dialog appears.
     private var cleanPlanTask: Task<Void, Never>?
@@ -190,6 +191,21 @@ final class AppModel {
         updateMetricsPolling()
         reloadOperationHistory()
         loadHistory()
+        volumeTask = Task { [weak self] in
+            // One small reading a minute, so the menu bar and the low-space alert don't wait for a scan.
+            while (try? await Task.sleep(for: .seconds(60), tolerance: .seconds(15))) != nil {
+                guard let self else { return }
+                await self.refreshVolume()
+            }
+        }
+    }
+
+    /// Reads free space again and warns when it is low.
+    func refreshVolume() async {
+        let current = await Task.detached(priority: .utility) { VolumeSummary.current() }.value
+        guard let current else { return }
+        if current != volume { volume = current }
+        checkLowSpaceAlert()
     }
 
     nonisolated static func liveRunningBundleIDs() -> Set<String> {
@@ -298,6 +314,7 @@ final class AppModel {
         isPanelVisible = visible
         // Otherwise the dialog would still be there next time, asking about an old plan.
         if !visible { discardCleanPlan() }
+        if visible { Task { await refreshVolume() } }
         updateMetricsPolling()
         updateAppUsagePolling()
         updateDiskMapPrefetching()
@@ -410,6 +427,9 @@ final class AppModel {
         let engine = scanEngine
         scanTask = Task {
             for await snapshot in engine.scanStream() {
+                // The history keeps free space as it is now, not as it was before the scan. Read first, so the end
+                // of a scan is published and recorded in one step.
+                if snapshot.isComplete { await self.refreshVolume() }
                 if Task.isCancelled { return }
                 self.scanSnapshot = snapshot
                 self.completedProbes = snapshot.completedProbes

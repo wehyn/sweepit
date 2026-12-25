@@ -249,6 +249,146 @@ struct ReclaimSafetyTests {
         #expect(summary.outcomes.map(\.disposition) == [.failed])
     }
 
+    @Test("A parent folder swapped for a link after the last check cannot redirect the deletion")
+    func swapAfterValidation() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let vendor = fixture.home("Library/Caches/vendor")
+        try fixture.write(vendor + "/app/data")
+        let outside = fixture.root.appendingPathComponent("outside").path
+        let secret = try fixture.write(outside + "/app/secret.txt")
+
+        // The folders above the target are checked for mounts after `PathValidator` has accepted it.
+        let swapped = Box(false)
+        var engine = fixture.engine()
+        engine.mountPointCheck = { path in
+            if path == vendor, !swapped.value {
+                swapped.value = true
+                try? FileManager.default.moveItem(atPath: vendor, toPath: vendor + "-moved")
+                try? FileManager.default.createSymbolicLink(atPath: vendor, withDestinationPath: outside)
+            }
+            return false
+        }
+        let summary = await engine.reclaim(items: [fixture.item([vendor + "/app"])])
+        #expect(swapped.value)
+        #expect(fixture.exists(secret))
+        #expect(summary.outcomes.map(\.disposition) == [.failed])
+        #expect(summary.totalBytesFreed == 0)
+    }
+
+    @Test("A target swapped after the last check is refused and counts as nothing freed", arguments: [true, false])
+    func targetSwapAfterValidation(replacedByLink: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let vendor = fixture.home("Library/Caches/vendor")
+        try fixture.write(vendor + "/app/data")
+
+        let swapped = Box(false)
+        var engine = fixture.engine()
+        engine.mountPointCheck = { path in
+            if path == vendor, !swapped.value {
+                swapped.value = true
+                try? FileManager.default.moveItem(atPath: vendor + "/app", toPath: vendor + "/moved")
+                if replacedByLink {
+                    try? FileManager.default.createSymbolicLink(atPath: vendor + "/app", withDestinationPath: vendor + "/moved")
+                }
+            }
+            return false
+        }
+        let summary = await engine.reclaim(items: [fixture.item([vendor + "/app"])])
+        #expect(swapped.value)
+        #expect(fixture.exists(vendor + "/moved/data"))
+        #expect(summary.outcomes.map(\.disposition) == [replacedByLink ? .failed : .skipped])
+        #expect(summary.totalBytesFreed == 0)
+    }
+
+    @Test("An opened folder stays the one that was checked, and links inside a tree are not followed")
+    func removesThroughOpenFolders() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let fm = FileManager.default
+        let vendor = fixture.home("Library/Caches/vendor")
+        let outside = fixture.root.appendingPathComponent("outside").path
+        let secret = try fixture.write(outside + "/app/secret.txt")
+        for name in ["app/a/b/c/data", "app/.hidden", "app/e\u{301}", "app/\u{1F9F9} x/y"] { try fixture.write(vendor + "/" + name) }
+        try fm.createSymbolicLink(atPath: vendor + "/app/link", withDestinationPath: outside)
+        try fm.createDirectory(atPath: vendor + "/app/unreadable", withIntermediateDirectories: true)
+        chmodPath(vendor + "/app/unreadable", 0)
+
+        let validator = PathValidator(environment: fixture.environment)
+        let target = try validator.validate(vendor + "/app")
+        let folder = try validator.openParentFolder(of: target)
+        defer { close(folder) }
+        try fm.moveItem(atPath: vendor, toPath: vendor + "-moved")
+        try fm.createSymbolicLink(atPath: vendor, withDestinationPath: outside)
+
+        try AnchoredRemoval.remove(target, in: folder)
+        #expect(!fixture.exists(vendor + "-moved/app"))
+        #expect(fixture.exists(secret))
+        #expect(throws: PathValidationError.self) { try AnchoredRemoval.remove(target, in: folder) }
+        #expect(throws: PathValidationError.self) { try validator.openParentFolder(of: target) }
+    }
+
+    @Test("A very deep tree is removed or fails cleanly, but never overflows the stack", arguments: [190, 400])
+    func deepTree(levels: Int) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        // Terminals allow 256 open files, which the tests running at the same time share.
+        var limit = rlimit()
+        getrlimit(RLIMIT_NOFILE, &limit)
+        limit.rlim_cur = max(limit.rlim_cur, min(limit.rlim_max, 10_240))
+        setrlimit(RLIMIT_NOFILE, &limit)
+
+        let path = fixture.home("Library/Caches/vendor/deep")
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        var folder = open(path, O_RDONLY | O_DIRECTORY)
+        for _ in 0..<levels {
+            #expect(mkdirat(folder, "d", 0o755) == 0)
+            let next = openat(folder, "d", O_RDONLY | O_DIRECTORY)
+            close(folder)
+            folder = next
+        }
+        close(folder)
+
+        let validator = PathValidator(environment: fixture.environment)
+        let target = try validator.validate(path)
+        let parent = try validator.openParentFolder(of: target)
+        defer { close(parent) }
+        // Off the main thread, like a real clean, where the stack is smaller.
+        let failure = await Task.detached { () -> (any Error)? in
+            do { try AnchoredRemoval.remove(target, in: parent); return nil } catch { return error }
+        }.value
+        if levels < AnchoredRemoval.maxDepth {
+            #expect(failure == nil)
+            #expect(!fixture.exists(path))
+        } else {
+            guard case .tooDeep = failure as? AnchoredRemoval.Failure else {
+                Issue.record("Expected tooDeep, got \(String(describing: failure))")
+                return
+            }
+        }
+    }
+
+    @Test("A target replaced by a link or another type is refused")
+    func refusesReplacedTarget() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let validator = PathValidator(environment: fixture.environment)
+        let path = fixture.home("Library/Caches/vendor/app")
+        try fixture.write(path + "/data")
+        let target = try validator.validate(path)
+        let folder = try validator.openParentFolder(of: target)
+        defer { close(folder) }
+
+        try FileManager.default.removeItem(atPath: path)
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: fixture.root.path)
+        #expect(throws: PathValidationError.symlinkNotAllowed(path)) { try AnchoredRemoval.remove(target, in: folder) }
+        try FileManager.default.removeItem(atPath: path)
+        try fixture.write(path)
+        #expect(throws: PathValidationError.self) { try AnchoredRemoval.remove(target, in: folder) }
+        #expect(fixture.exists(path))
+    }
+
     @Test("A folder with another volume mounted in it, or that is a mount point, is refused")
     func refusesOtherVolumes() async throws {
         let fixture = try Fixture()
@@ -505,9 +645,41 @@ struct ReclaimSafetyTests {
         #expect(summary.outcomes.map(\.disposition) == [.failed])
     }
 
-    @Test("The admin command stops at the first failure and never crosses onto another volume")
+    @Test("The admin command enters each folder, checks it is the real one, and stops at the first failure")
     func adminCommand() {
-        #expect(ReclaimEngine.adminShellCommand(for: ["/a b", "/it's"])
-            == "/bin/rm -rfx -- '/a b' && /bin/rm -rfx -- '/it'\\''s'")
+        #expect(ReclaimEngine.adminShellCommand(for: ["/x y/a b", "/it's"])
+            == "cd '/x y' && [ \"$(/bin/pwd -P)\" = '/x y' ] && /bin/rm -rfx -- './a b'"
+            + " && cd '/' && [ \"$(/bin/pwd -P)\" = '/' ] && /bin/rm -rfx -- './it'\\''s'")
+    }
+
+    @Test("The admin command removes its targets, but nothing once their folder was swapped for a link", arguments: [
+        (false, false), (true, false), (true, true)
+    ])
+    func adminCommandRuns(swapped: Bool, beforeBuilding: Bool) throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        // The temporary folder itself is behind a link, which the command refuses as well.
+        let folder = try #require(PathValidator.resolveRealPath(fixture.root.path)) + "/it's images"
+        let outside = fixture.root.appendingPathComponent("outside").path
+        try fixture.write(folder + "/-a b/data")
+        try fixture.write(folder + "/kept")
+        let secret = try fixture.write(outside + "/-a b/data")
+        var command = ReclaimEngine.adminShellCommand(for: [folder + "/-a b"])
+        if swapped {
+            try FileManager.default.moveItem(atPath: folder, toPath: folder + "-moved")
+            try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: outside)
+        }
+
+        if beforeBuilding { command = ReclaimEngine.adminShellCommand(for: [folder + "/-a b"]) }
+
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", command]
+        try shell.run()
+        shell.waitUntilExit()
+        #expect((shell.terminationStatus == 0) == !swapped)
+        #expect(fixture.exists(folder + "/-a b") == swapped)
+        #expect(fixture.exists(secret))
+        #expect(fixture.exists(folder + (swapped ? "-moved" : "") + "/kept"))
     }
 }

@@ -145,12 +145,15 @@ public struct DirectoryProbe: StorageProbe {
     }
 }
 
-/// Measures top-level entries inside `~/Library/Caches` as inspectable child rows: app caches (Safe) and large
-/// tool downloads (Review). Leaves out paths claimed by dedicated probes and caches of macOS itself.
+/// Measures top-level entries inside `~/Library/Caches` as inspectable child rows: caches of known apps and tools
+/// (Safe), large tool downloads (Review) and unrecognized folders (Review). Leaves out paths claimed by dedicated
+/// probes and caches of macOS itself.
 public struct OtherUserCachesProbe: StorageProbe {
+    public static let itemID = "other-user-caches"
     public static let downloadsItemID = "user-cache-downloads"
+    public static let unrecognizedItemID = "user-cache-unrecognized"
 
-    public let id = "other-user-caches"
+    public let id = OtherUserCachesProbe.itemID
 
     public static let excludedRelativeSubpaths: [String] = [
         "Library/Caches/Homebrew",
@@ -168,21 +171,21 @@ public struct OtherUserCachesProbe: StorageProbe {
         let root = environment.homePath("Library/Caches")
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(atPath: root) else {
+            walker.reportIfUnreadable(root)
             return []
         }
 
         let resolver = await environment.appResolver()
         let systemApps = UserCacheRules.systemAppBundleIDs(environment: environment)
         let exclusions = Set(Self.excludedRelativeSubpaths.map { environment.homePath($0).lowercased() })
-        var appCaches: [ScanChildItem] = []
-        var downloads: [ScanChildItem] = []
-        var appCacheErrors = 0
-        var downloadErrors = 0
+        var found: [String: (children: [ScanChildItem], permissionErrors: Int)] = [:]
 
         // Shared vendor folders are listed one level down so one app's row never covers another's.
         let candidates = entries.filter { !$0.hasPrefix(".") }.flatMap { entry -> [String] in
             guard UserCacheRules.sharedVendorFolders.contains(entry) else { return [entry] }
-            let nested = (try? fm.contentsOfDirectory(atPath: (root as NSString).appendingPathComponent(entry))) ?? []
+            let vendor = (root as NSString).appendingPathComponent(entry)
+            walker.reportIfUnreadable(vendor)
+            let nested = (try? fm.contentsOfDirectory(atPath: vendor)) ?? []
             return nested.filter { !$0.hasPrefix(".") }.map { "\(entry)/\($0)" }
         }
 
@@ -198,19 +201,21 @@ public struct OtherUserCachesProbe: StorageProbe {
                 continue
             }
 
-            let isDownload = HomeCacheRules.isLargeDownload(relative)
-            let summary = try walker.measure(at: childPath)
-            if isDownload {
-                downloadErrors += summary.permissionErrorCount
+            let itemID = if HomeCacheRules.isLargeDownload(relative) {
+                Self.downloadsItemID
+            } else if UserCacheRules.isRecognized(relative, resolver: resolver) {
+                Self.itemID
             } else {
-                appCacheErrors += summary.permissionErrorCount
+                Self.unrecognizedItemID
             }
+            let summary = try walker.measure(at: childPath)
+            found[itemID, default: ([], 0)].permissionErrors += summary.permissionErrorCount
             guard summary.reclaimableBytes >= environment.minimumReportedBytes else {
                 continue
             }
 
             let child = ScanChildItem(
-                id: "\(isDownload ? Self.downloadsItemID : id)::\(childPath)",
+                id: "\(itemID)::\(childPath)",
                 title: Self.friendlyName(for: entry),
                 bundleIdentifierHint: UserCacheRules.bundleID(forRelativePath: relative)
                     ?? resolver.resolve(folderName: entry).bundleID,
@@ -219,25 +224,25 @@ public struct OtherUserCachesProbe: StorageProbe {
                 itemCount: summary.itemCount,
                 lastModified: summary.mostRecentModificationDate
             )
-            if isDownload { downloads.append(child) } else { appCaches.append(child) }
+            found[itemID, default: ([], 0)].children.append(child)
         }
 
-        var items: [ScanItem] = []
-        if !appCaches.isEmpty {
-            let label = appCaches.count == 1 ? "1 app cache" : "\(appCaches.count) app caches"
-            items.append(Self.item(
-                id: id, title: "Other user caches", label: label, risk: .safe, category: .caches,
-                iconHint: .cache, children: appCaches, permissionErrors: appCacheErrors
-            ))
+        func item(
+            _ id: String, _ title: String, _ noun: String, _ risk: RiskTier, _ category: ScanCategory, _ icon: ScanIconHint
+        ) -> ScanItem? {
+            guard let group = found[id], !group.children.isEmpty else { return nil }
+            let count = group.children.count
+            return Self.item(
+                id: id, title: title, label: count == 1 ? "1 \(noun)" : "\(count) \(noun)s", risk: risk,
+                category: category, iconHint: icon, children: group.children, permissionErrors: group.permissionErrors
+            )
         }
-        if !downloads.isEmpty {
-            let label = downloads.count == 1 ? "1 folder" : "\(downloads.count) folders"
-            items.append(Self.item(
-                id: Self.downloadsItemID, title: "Tool downloads & models", label: label, risk: .review,
-                category: .developer, iconHint: .folder, children: downloads, permissionErrors: downloadErrors
-            ))
-        }
-        return items
+        return [
+            item(Self.itemID, "Other user caches", "app cache", .safe, .caches, .cache),
+            item(Self.downloadsItemID, "Tool downloads & models", "folder", .review, .developer, .folder),
+            // Any program can keep a folder here, and some keep more than a cache, such as uploads still waiting.
+            item(Self.unrecognizedItemID, "Unrecognized caches", "folder", .review, .caches, .folder)
+        ].compactMap { $0 }
     }
 
     private static func item(
@@ -337,7 +342,7 @@ public struct OldUserLogsProbe: StorageProbe {
         let path = environment.homePath("Library/Logs")
         let cutoff = environment.now.addingTimeInterval(-Double(maxAgeDays) * 86_400)
         let summary = try walker.measure(at: path, olderThan: cutoff, collectMatchedPaths: true)
-        guard summary.allocatedBytes >= environment.minimumReportedBytes else {
+        guard summary.reclaimableBytes >= environment.minimumReportedBytes else {
             return []
         }
 
@@ -348,7 +353,7 @@ public struct OldUserLogsProbe: StorageProbe {
                 subtitle: "Older than \(maxAgeDays) days · \(summary.itemCount) files",
                 risk: .safe,
                 category: .logs,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: summary.itemCount,
                 targetPaths: summary.matchedPaths.isEmpty ? [path] : summary.matchedPaths,
                 iconHint: .console,
@@ -381,7 +386,7 @@ public struct SimulatorRuntimesProbe: StorageProbe {
     private func devices(walker: DirectoryWalker, environment: ProbeEnvironment) throws -> [ScanItem] {
         let path = environment.homePath("Library/Developer/CoreSimulator/Devices")
         let summary = try walker.measure(at: path)
-        guard summary.allocatedBytes >= environment.minimumReportedBytes else { return [] }
+        guard summary.reclaimableBytes >= environment.minimumReportedBytes else { return [] }
         return [
             ScanItem(
                 id: Self.devicesItemID,
@@ -389,7 +394,7 @@ public struct SimulatorRuntimesProbe: StorageProbe {
                 subtitle: Self.subtitle("Apps and data in simulators", summary.mostRecentModificationDate, environment),
                 risk: .review,
                 category: .developer,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: summary.itemCount,
                 targetPaths: [path],
                 iconHint: .xcode,
@@ -403,22 +408,23 @@ public struct SimulatorRuntimesProbe: StorageProbe {
         let root = environment.systemPath("Library/Developer/CoreSimulator/Images")
         var children: [ScanChildItem] = []
         var permissionErrors = 0
-        try POSIXWalk.forEachEntry(in: root) { name in
+        let failure = try POSIXWalk.forEachEntry(in: root) { name in
             guard !name.hasPrefix("."), !Self.nonImageNames.contains(name.lowercased()) else { return }
             let path = POSIXWalk.childPath(root, name)
             let summary = try walker.measure(at: path)
             permissionErrors += summary.permissionErrorCount
             // A mounted volume inside means the runtime is in use.
-            guard summary.allocatedBytes > 0, !summary.containsOtherVolume else { return }
+            guard summary.reclaimableBytes > 0, !summary.containsOtherVolume else { return }
             children.append(ScanChildItem(
                 id: "\(Self.imagesItemID)::\(path)",
                 title: name,
                 path: path,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: summary.itemCount,
                 lastModified: summary.mostRecentModificationDate
             ))
         }
+        walker.report(failure)
         children.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.path < $1.path }
 
         let total = children.reduce(Int64(0)) { $0 + $1.bytes }
@@ -462,29 +468,27 @@ public struct DownloadsInstallersProbe: StorageProbe {
             allowedExtensions: ["dmg", "pkg", "mpkg"],
             collectMatchedPaths: true
         )
-        guard summary.allocatedBytes >= environment.minimumReportedBytes else {
-            return []
-        }
-
         var children: [ScanChildItem] = []
         for filePath in summary.matchedPaths {
             let fileSummary = try walker.measure(at: filePath)
-            guard fileSummary.allocatedBytes > 0 else { continue }
+            guard fileSummary.reclaimableBytes > 0 else { continue }
             let name = (filePath as NSString).lastPathComponent
             children.append(
                 ScanChildItem(
                     id: "\(id)::\(filePath)",
                     title: name,
                     path: filePath,
-                    bytes: fileSummary.allocatedBytes,
+                    bytes: fileSummary.reclaimableBytes,
                     itemCount: 1,
                     lastModified: fileSummary.mostRecentModificationDate
                 )
             )
         }
         children.sort { $0.bytes > $1.bytes }
+        let total = children.reduce(Int64(0)) { $0 + $1.bytes }
+        guard total >= environment.minimumReportedBytes else { return [] }
 
-        let countLabel = summary.itemCount == 1 ? "1 installer" : "\(summary.itemCount) installers"
+        let countLabel = children.count == 1 ? "1 installer" : "\(children.count) installers"
         return [
             ScanItem(
                 id: id,
@@ -492,8 +496,8 @@ public struct DownloadsInstallersProbe: StorageProbe {
                 subtitle: "\(countLabel) (.dmg / .pkg) in Downloads",
                 risk: .review,
                 category: .downloads,
-                bytes: summary.allocatedBytes,
-                itemCount: summary.itemCount,
+                bytes: total,
+                itemCount: children.count,
                 targetPaths: children.map(\.path),
                 children: children,
                 iconHint: .installer,
@@ -513,7 +517,7 @@ public struct IOSBackupsProbe: StorageProbe {
     public func run(walker: DirectoryWalker, environment: ProbeEnvironment) async throws -> [ScanItem] {
         let path = environment.homePath("Library/Application Support/MobileSync/Backup")
         let summary = try walker.measure(at: path)
-        guard summary.allocatedBytes >= environment.minimumReportedBytes else {
+        guard summary.reclaimableBytes >= environment.minimumReportedBytes else {
             return []
         }
 
@@ -529,7 +533,7 @@ public struct IOSBackupsProbe: StorageProbe {
                 subtitle: subtitle,
                 risk: .review,
                 category: .system,
-                bytes: summary.allocatedBytes,
+                bytes: summary.reclaimableBytes,
                 itemCount: backupCount,
                 targetPaths: [path],
                 iconHint: .backup,

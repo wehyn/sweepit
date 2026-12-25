@@ -150,7 +150,8 @@ public enum AppSupportCacheRules {
     /// Never follows symlinks, never crosses volumes, never enters hidden or excluded folders,
     /// and prunes descent whenever a Safe cache or `Service Worker` folder is encountered.
     public static func findMatchedDirectories(
-        in environment: ProbeEnvironment
+        in environment: ProbeEnvironment,
+        walker: DirectoryWalker = DirectoryWalker()
     ) throws -> [MatchedDirectory] {
         let home = PathValidator.normalize(environment.homeDirectory)
         let appSupport = PathValidator.normalize(environment.homePath("Library/Application Support"))
@@ -179,7 +180,7 @@ public enum AppSupportCacheRules {
                     try Task.checkCancellation()
                 }
 
-                POSIXWalk.forEachEntry(in: dir) { name in
+                let failure = POSIXWalk.forEachEntry(in: dir) { name in
                     guard !name.hasPrefix(".") else { return }
                     let childPath = POSIXWalk.childPath(dir, name)
                     guard case let .success(st) = POSIXWalk.lstatEntry(childPath),
@@ -221,6 +222,7 @@ public enum AppSupportCacheRules {
                         stack.append((childPath, nextParts))
                     }
                 }
+                walker.report(failure)
             }
         }
 

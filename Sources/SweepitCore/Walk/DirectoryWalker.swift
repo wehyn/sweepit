@@ -41,6 +41,9 @@ public struct DirectoryWalker: Sendable {
     typealias OtherVolumeCheck = @Sendable (_ path: String, _ st: stat, _ rootDevice: dev_t) -> Bool
 
     private let isOnOtherVolume: OtherVolumeCheck
+    /// Called with how many files or folders could not be read for lack of permission. `ScanEngine` uses it to tell an empty
+    /// result from a check that could not look.
+    var onUnreadable: (@Sendable (Int) -> Void)?
 
     public init() {
         self.init(isOnOtherVolume: { _, st, rootDevice in POSIXWalk.isOnOtherVolume(st, rootDevice: rootDevice) })
@@ -67,6 +70,33 @@ public struct DirectoryWalker: Sendable {
         olderThan cutoffDate: Date? = nil,
         allowedExtensions: Set<String>? = nil,
         collectMatchedPaths: Bool = false
+    ) throws -> WalkSummary {
+        let summary = try walk(
+            rootPath, excludedPaths: excludedPaths, maxDepth: maxDepth, olderThan: cutoffDate,
+            allowedExtensions: allowedExtensions, collectMatchedPaths: collectMatchedPaths
+        )
+        if summary.permissionErrorCount > 0 { onUnreadable?(summary.permissionErrorCount) }
+        return summary
+    }
+
+    /// For folders that are listed without `measure`. A missing folder is not a problem.
+    func reportIfUnreadable(_ folder: String) {
+        guard onUnreadable != nil else { return }
+        report(POSIXWalk.openFailure(folder))
+    }
+
+    /// For the result of listing a folder with `POSIXWalk`.
+    func report(_ failure: POSIXFailure?) {
+        if let failure, failure.isPermissionDenied { onUnreadable?(1) }
+    }
+
+    private func walk(
+        _ rootPath: String,
+        excludedPaths: Set<String>,
+        maxDepth: Int?,
+        olderThan cutoffDate: Date?,
+        allowedExtensions: Set<String>?,
+        collectMatchedPaths: Bool
     ) throws -> WalkSummary {
         let standardizedRoot = (rootPath as NSString).standardizingPath
 

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Result of a one-off macOS administrator removal request (no persistent helper daemon).
@@ -446,9 +447,14 @@ public struct ReclaimEngine: Sendable {
             _ = try trashHandler(URL(fileURLWithPath: target.path))
             return .removed(.trashed, bytes: before.reclaimableBytes)
         case .delete:
+            let folder = try pathValidator.openParentFolder(of: target)
+            defer { close(folder) }
             do {
-                try FileManager.default.removeItem(atPath: target.path)
+                try AnchoredRemoval.remove(target, in: folder)
                 return .removed(.deleted, bytes: before.reclaimableBytes)
+            } catch let refusal as PathValidationError {
+                // Only thrown before anything is deleted.
+                throw refusal
             } catch {
                 // Some of the tree may already be gone.
                 return .partlyRemoved(
@@ -727,9 +733,17 @@ public struct ReclaimEngine: Sendable {
         }.value
     }
 
-    /// Stops at the first path that fails. `-x` keeps `rm` off any volume mounted since the checks.
+    /// Stops at the first path that fails. Each folder is entered and compared with where it really is before
+    /// anything in it is removed by name, so a link put in its place after the last check is refused. The paths are
+    /// not resolved here, because that would accept such a link. They must not contain one to begin with.
+    /// `-x` keeps `rm` off any volume mounted since the checks.
     static func adminShellCommand(for paths: [String]) -> String {
-        paths.map { "/bin/rm -rfx -- \(posixSingleQuote($0))" }.joined(separator: " && ")
+        paths.map { path in
+            let folder = (path as NSString).deletingLastPathComponent
+            let name = "./" + (path as NSString).lastPathComponent
+            return "cd \(posixSingleQuote(folder)) && [ \"$(/bin/pwd -P)\" = \(posixSingleQuote(folder)) ]"
+                + " && /bin/rm -rfx -- \(posixSingleQuote(name))"
+        }.joined(separator: " && ")
     }
 
     static func posixSingleQuote(_ value: String) -> String {

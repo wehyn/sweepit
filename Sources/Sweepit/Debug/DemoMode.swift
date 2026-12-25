@@ -10,7 +10,7 @@ import Synchronization
 /// With `SWEEPIT_SHOT=/path.png` it shows the panel in a plain window, saves a screenshot and quits.
 /// Optional: `SWEEPIT_PAGE` (home, safeOnly, addReview, safe, review, manual, item, applications,
 /// diskMap, activity, macStatus, quitting, settings, confirm, confirmTrash, cleaning, cleaned, failed,
-/// stopped, uninstall, noaccess, empty), `SWEEPIT_ITEM` (item ID for the item page), `SWEEPIT_TRASH_OFF=1`
+/// stopped, uninstall, noaccess, unfinished, empty, emptyUnfinished), `SWEEPIT_ITEM` (item ID for the item page), `SWEEPIT_TRASH_OFF=1`
 /// (turns off Move Review items to the Trash), `SWEEPIT_DARK=1`, `SWEEPIT_BACKDROP` (wallpaper, white, black, busy), `SWEEPIT_SCROLL` (points).
 @MainActor
 enum DemoMode {
@@ -18,12 +18,18 @@ enum DemoMode {
     static var isOn: Bool { env["SWEEPIT_DEMO"] != nil || env["SWEEPIT_SHOT"] != nil }
 
     static func makeModel() -> AppModel {
-        let isEmpty = env["SWEEPIT_PAGE"] == "empty"
+        let page = env["SWEEPIT_PAGE"] ?? "home"
+        let isEmpty = page.hasPrefix("empty")
         let root = NSTemporaryDirectory() + "sweepit-demo-\(ProcessInfo.processInfo.processIdentifier)"
         let home = root + "/home"
         // Beside the home folder, because nothing inside it is ever removed as administrator.
         let system = root + "/system"
         if !isEmpty { writeFixtures(home: home, system: system) }
+        if page.lowercased().hasSuffix("unfinished") {
+            // A Trash that can't be read makes one check fail.
+            try? FileManager.default.createDirectory(atPath: home + "/.Trash", withIntermediateDirectories: true)
+            chmod(home + "/.Trash", 0)
+        }
         let environment = ProbeEnvironment(
             homeDirectory: home,
             systemRoot: system,
@@ -178,8 +184,10 @@ enum DemoMode {
             guard let pid = pid_t(name.dropFirst(prefix.count)) else { continue }
             let isOwn = pid == ProcessInfo.processInfo.processIdentifier
             guard isOwn || (kill(pid, 0) != 0 && errno == ESRCH) else { continue }
-            // The unreadable folder must be readable again or removal fails part-way.
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root + name + "/home/locked")
+            // Unreadable folders must be readable again or removal fails part-way.
+            for folder in ["locked", ".Trash"] {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root + name + "/home/" + folder)
+            }
             try? FileManager.default.removeItem(atPath: root + name)
         }
     }
