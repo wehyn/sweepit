@@ -184,6 +184,26 @@ struct BulkReadTests {
         }
     }
 
+    @Test("A file reported as 0 bytes is looked up")
+    func zeroBytes() throws {
+        for size in [0, 16_384] {
+            try withTempDir { root in
+                try write(root + "/file", bytes: size)
+                let found = inBulk(root) { folder, buffer in
+                    let count = POSIXWalk.readBulk(folder, into: buffer)
+                    // Offsets: 32 device, 36 type, 40 modified, 56 inode, 64 links, 68 allocated bytes.
+                    if count > 0 {
+                        let allocated = buffer.loadUnaligned(fromByteOffset: 68, as: Int64.self)
+                        #expect(allocated == Int64(size))
+                        buffer.storeBytes(of: 0, toByteOffset: 68, as: Int64.self)
+                    }
+                    return count
+                }
+                #expect(found == oneByOne(root))
+            }
+        }
+    }
+
     @Test("Only the scans that show sizes read in bulk")
     func whoReadsInBulk() {
         #expect(ScanEngine().walker.readsInBulk)

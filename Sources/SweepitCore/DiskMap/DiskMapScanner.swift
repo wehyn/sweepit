@@ -285,7 +285,7 @@ private struct FolderReader: Sendable {
         var visited = 0
 
         while let folder = stack.popLast() {
-            let failure = try POSIXWalk.forEachStat(in: folder) { entry in
+            let failure = try POSIXWalk.forEachStatInBulk(in: folder) { entry in
                 visited += 1
                 if visited.isMultiple(of: 512) { try Task.checkCancellation() }
                 let st: stat
