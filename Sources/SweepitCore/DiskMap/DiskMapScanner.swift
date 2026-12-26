@@ -5,7 +5,7 @@ import Synchronization
 /// Builds `DiskTreeNode` hierarchies for the Disk Map. Read-only: never modifies the filesystem.
 ///
 /// - Never follows symlinks (`lstat` everywhere) and never leaves the root's volume (`st_dev`).
-/// - Sizes by allocated blocks and counts each hard-linked inode once per scan.
+/// - Sizes by allocated blocks and counts each hard-linked inode once per scan, always in the same place.
 /// - Materializes children down to `maxTreeDepth`; deeper levels (and bundles below the root) are
 ///   summed in full but marked `hasUnloadedChildren` so drill-down can scan them on demand.
 /// - Checks for cancellation cooperatively while walking.
@@ -86,34 +86,19 @@ public struct DiskMapScanner: Sendable {
             return finished(emptyRoot, permissionErrors: 0, entries: 0)
         }
 
-        let context = WalkContext(rootDevice: rootStat.st_dev, maxTreeDepth: maxTreeDepth)
+        let reader = FolderReader(rootDevice: rootStat.st_dev)
         let rootKind = Self.kind(forDirectoryNamed: rootName)
 
-        // Files are sized while listing; directories are sized below with bounded concurrency.
-        var children: [DiskTreeNode] = []
-        var directories: [(name: String, path: String)] = []
-        var permissionErrors = 0
-        let listFailure = try POSIXWalk.forEachStat(in: root) { entry in
-            try context.tick()
-            switch context.classify(entry.status) {
-            case let .file(bytes):
-                children.append(DiskTreeNode(name: entry.name, path: entry.path, bytes: bytes, itemCount: 1, kind: .file))
-            case .directory:
-                directories.append((entry.name, entry.path))
-            case .permissionDenied:
-                permissionErrors += 1
-            case .skip:
-                break
-            }
-        }
-        if let listFailure, listFailure.isPermissionDenied {
-            permissionErrors += 1
-        }
+        // The root's own files claim their hard links before any folder does.
+        let rootContents = try reader.read(root, includingSubfolders: false)
+        var rootLinks = Set<UInt64>()
+        let files = rootContents.entries.compactMap { $0.file(claiming: &rootLinks) }
+        var tree = FolderTree(maxDepth: maxTreeDepth)
+        tree.addFolders(from: rootContents.entries, parent: nil)
+        let topFolders = tree.folders.indices
+        let totalEntries = files.count + topFolders.count
 
-        let totalEntries = children.count + directories.count
-        var lastProgress = Date.distantPast
-
-        func currentRoot() -> DiskTreeNode {
+        func rootNode(_ children: [DiskTreeNode]) -> DiskTreeNode {
             DiskTreeNode(
                 name: rootName,
                 path: root,
@@ -124,42 +109,56 @@ public struct DiskMapScanner: Sendable {
             )
         }
 
-        try await withThrowingTaskGroup(of: (DiskTreeNode, Int).self) { group in
+        // Progress counts a hard link in whichever finished folder came first. The final tree decides again, in
+        // listing order.
+        var finishedChildren = files
+        var finishedLinks = rootLinks
+        var finishedErrors = rootContents.permissionErrors
+        var unfinishedParts = [Int](repeating: 1, count: topFolders.count)
+        var lastProgress = Date.distantPast
+
+        try await withThrowingTaskGroup(of: (Int, FolderContents).self) { group in
+            // Listing a folder appends its subfolders, so `folders` is also the queue.
             var nextIndex = 0
-            func enqueueNext() {
-                guard nextIndex < directories.count else { return }
-                let entry = directories[nextIndex]
-                nextIndex += 1
-                let childKind = Self.kind(forDirectoryNamed: entry.name)
-                group.addTask {
-                    try context.materialize(path: entry.path, name: entry.name, kind: childKind, depth: 1)
+            var running = 0
+            func fillWorkers() {
+                while running < maxConcurrentWorkers, nextIndex < tree.folders.count {
+                    let index = nextIndex
+                    let path = tree.folders[index].path
+                    let isListed = tree.isListed(index)
+                    nextIndex += 1
+                    running += 1
+                    group.addTask { (index, try reader.read(path, includingSubfolders: !isListed)) }
                 }
             }
-            for _ in 0..<maxConcurrentWorkers {
-                enqueueNext()
-            }
-            while let (node, errors) = try await group.next() {
-                children.append(node)
-                permissionErrors += errors
-                enqueueNext()
+            fillWorkers()
+            while let (index, contents) = try await group.next() {
+                running -= 1
+                let top = tree.folders[index].topFolder
+                unfinishedParts[top] += tree.finish(index, with: contents) - 1
+                fillWorkers()
+                guard unfinishedParts[top] == 0 else { continue }
+                finishedChildren.append(tree.node(top, claiming: &finishedLinks, permissionErrors: &finishedErrors))
 
                 let now = Date()
-                if children.count < totalEntries && now.timeIntervalSince(lastProgress) >= 0.1 {
+                if finishedChildren.count < totalEntries && now.timeIntervalSince(lastProgress) >= 0.1 {
                     lastProgress = now
                     onProgress(DiskMapSnapshot(
-                        root: currentRoot(),
+                        root: rootNode(finishedChildren),
                         scannedAt: now,
                         durationSeconds: now.timeIntervalSince(started),
-                        permissionErrorCount: permissionErrors,
+                        permissionErrorCount: finishedErrors,
                         isComplete: false,
-                        completedEntries: children.count,
+                        completedEntries: finishedChildren.count,
                         totalEntries: totalEntries
                     ))
                 }
             }
         }
 
-        return finished(currentRoot(), permissionErrors: permissionErrors, entries: totalEntries)
+        var permissionErrors = rootContents.permissionErrors
+        let folders = topFolders.map { tree.node($0, claiming: &rootLinks, permissionErrors: &permissionErrors) }
+        return finished(rootNode(files + folders), permissionErrors: permissionErrors, entries: totalEntries)
     }
 
     static func kind(forDirectoryNamed name: String) -> DiskNodeKind {
@@ -167,136 +166,161 @@ public struct DiskMapScanner: Sendable {
     }
 }
 
-/// Per-scan walking state shared by concurrent workers.
-private final class WalkContext: Sendable {
-    enum Entry {
-        case file(bytes: Int64)
-        case directory
-        case permissionDenied
-        case skip
-    }
+/// What one job found in a folder. Hard links stay apart until the tree is put together, so which tile counts
+/// one doesn't depend on which job finished first.
+private struct FolderContents: Sendable {
+    enum Entry: Sendable {
+        /// `link` is the inode of a file with more than one hard link.
+        case file(DiskTreeNode, link: UInt64?)
+        case folder(name: String, path: String)
 
-    let rootDevice: dev_t
-    let maxTreeDepth: Int
-    private let seenHardLinks = Mutex<Set<POSIXWalk.FileIdentity>>([])
-
-    init(rootDevice: dev_t, maxTreeDepth: Int) {
-        self.rootDevice = rootDevice
-        self.maxTreeDepth = maxTreeDepth
-    }
-
-    /// Cheap periodic cancellation check for tight per-entry loops.
-    func tick() throws {
-        if Task.isCancelled { throw CancellationError() }
-    }
-
-    /// Classifies one entry without following symlinks. Regular files that are extra hard links to an
-    /// already-counted inode, other volumes, symlinks and special files are skipped.
-    func classify(_ status: Result<stat, POSIXFailure>) -> Entry {
-        let st: stat
-        switch status {
-        case let .success(value):
-            st = value
-        case let .failure(failure):
-            return failure.isPermissionDenied ? .permissionDenied : .skip
-        }
-        guard st.st_dev == rootDevice else { return .skip }
-        switch st.st_mode & S_IFMT {
-        case S_IFDIR:
-            return .directory
-        case S_IFREG:
-            if st.st_nlink > 1 {
-                let isFirstLink = seenHardLinks.withLock { $0.insert(POSIXWalk.FileIdentity(st)).inserted }
-                guard isFirstLink else { return .skip }
-            }
-            return .file(bytes: POSIXWalk.allocatedBytes(from: st))
-        default:
-            return .skip
+        /// The file's node, or `nil` for a folder or a hard link that is already counted.
+        func file(claiming links: inout Set<UInt64>) -> DiskTreeNode? {
+            guard case let .file(node, link) = self else { return nil }
+            if let link, !links.insert(link).inserted { return nil }
+            return node
         }
     }
 
-    /// Builds the node for directory `path` at `depth`, returning it with its permission error count.
-    func materialize(path: String, name: String, kind: DiskNodeKind, depth: Int) throws -> (DiskTreeNode, Int) {
-        try tick()
-        if depth >= maxTreeDepth || kind == .bundle {
-            let summary = try measure(path)
-            let node = DiskTreeNode(
+    /// Listing order. Only filled when subfolders are left to other jobs; the totals below only when they aren't.
+    var entries: [Entry] = []
+    var bytes: Int64 = 0
+    var items = 0
+    var hasSubfolders = false
+    var links: [(inode: UInt64, bytes: Int64)] = []
+    var permissionErrors = 0
+}
+
+/// The folders the map shows, each read by its own job.
+private struct FolderTree {
+    struct Folder {
+        let name: String
+        let path: String
+        let kind: DiskNodeKind
+        let depth: Int
+        /// Index of the top-level folder this one is in, or its own.
+        let topFolder: Int
+        var contents = FolderContents()
+        /// Where this folder's subfolders start in `folders`. They are in listing order.
+        var firstSubfolder = 0
+    }
+
+    let maxDepth: Int
+    private(set) var folders: [Folder] = []
+
+    init(maxDepth: Int) {
+        self.maxDepth = maxDepth
+    }
+
+    /// Whether the map shows what is in this folder, rather than only its total.
+    func isListed(_ index: Int) -> Bool {
+        folders[index].depth < maxDepth && folders[index].kind != .bundle
+    }
+
+    mutating func addFolders(from entries: [FolderContents.Entry], parent: Int?) {
+        for case let .folder(name, path) in entries {
+            folders.append(Folder(
                 name: name,
                 path: path,
-                bytes: summary.bytes,
-                itemCount: summary.items,
-                kind: kind,
-                hasUnloadedChildren: summary.hasEntries
-            )
-            return (node, summary.permissionErrors)
+                kind: DiskMapScanner.kind(forDirectoryNamed: name),
+                depth: parent.map { folders[$0].depth + 1 } ?? 1,
+                topFolder: parent.map { folders[$0].topFolder } ?? folders.count
+            ))
         }
-
-        var children: [DiskTreeNode] = []
-        var permissionErrors = 0
-        let failure = try POSIXWalk.forEachStat(in: path) { entry in
-            try tick()
-            let childName = entry.name
-            let childPath = entry.path
-            switch classify(entry.status) {
-            case let .file(bytes):
-                children.append(DiskTreeNode(name: childName, path: childPath, bytes: bytes, itemCount: 1, kind: .file))
-            case .directory:
-                let childKind = DiskMapScanner.kind(forDirectoryNamed: childName)
-                let (child, errors) = try materialize(path: childPath, name: childName, kind: childKind, depth: depth + 1)
-                children.append(child)
-                permissionErrors += errors
-            case .permissionDenied:
-                permissionErrors += 1
-            case .skip:
-                break
-            }
-        }
-        if let failure, failure.isPermissionDenied {
-            permissionErrors += 1
-        }
-
-        let node = DiskTreeNode(
-            name: name,
-            path: path,
-            bytes: children.reduce(0) { $0 + $1.bytes },
-            itemCount: children.reduce(0) { $0 + $1.itemCount },
-            kind: kind,
-            children: children
-        )
-        return (node, permissionErrors)
     }
 
-    /// Sums a whole subtree iteratively without building nodes.
-    private func measure(_ rootPath: String) throws -> (bytes: Int64, items: Int, permissionErrors: Int, hasEntries: Bool) {
-        var bytes: Int64 = 0
-        var items = 0
-        var permissionErrors = 0
-        var hasEntries = false
-        var stack = [rootPath]
+    /// Stores what a job found and returns how many subfolders still have to be read.
+    mutating func finish(_ index: Int, with contents: FolderContents) -> Int {
+        let firstSubfolder = folders.count
+        folders[index].contents = contents
+        folders[index].firstSubfolder = firstSubfolder
+        addFolders(from: contents.entries, parent: index)
+        return folders.count - firstSubfolder
+    }
+
+    /// Builds the node of a folder whose jobs are all done, leaving out hard links already in `links`.
+    func node(_ index: Int, claiming links: inout Set<UInt64>, permissionErrors: inout Int) -> DiskTreeNode {
+        let folder = folders[index]
+        let contents = folder.contents
+        permissionErrors += contents.permissionErrors
+
+        var children: [DiskTreeNode] = []
+        var subfolder = folder.firstSubfolder
+        for entry in contents.entries {
+            if case .folder = entry {
+                children.append(node(subfolder, claiming: &links, permissionErrors: &permissionErrors))
+                subfolder += 1
+            } else if let file = entry.file(claiming: &links) {
+                children.append(file)
+            }
+        }
+        var bytes = children.reduce(contents.bytes) { $0 + $1.bytes }
+        var items = children.reduce(contents.items) { $0 + $1.itemCount }
+        for link in contents.links where links.insert(link.inode).inserted {
+            bytes += link.bytes
+            items += 1
+        }
+        return DiskTreeNode(
+            name: folder.name,
+            path: folder.path,
+            bytes: bytes,
+            itemCount: items,
+            kind: folder.kind,
+            children: children,
+            hasUnloadedChildren: !isListed(index) && (items > 0 || contents.hasSubfolders)
+        )
+    }
+}
+
+/// Reads folders on the root's volume without following symlinks.
+private struct FolderReader: Sendable {
+    let rootDevice: dev_t
+
+    /// Lists `path`, or with `includingSubfolders` sums everything below it without building nodes.
+    /// Other volumes, symlinks and special files are left out.
+    func read(_ path: String, includingSubfolders: Bool) throws -> FolderContents {
+        try Task.checkCancellation()
+        var contents = FolderContents()
+        var stack = [path]
         var visited = 0
 
-        while let dirPath = stack.popLast() {
-            let failure = try POSIXWalk.forEachStat(in: dirPath) { entry in
+        while let folder = stack.popLast() {
+            let failure = try POSIXWalk.forEachStat(in: folder) { entry in
                 visited += 1
-                if visited.isMultiple(of: 512) { try tick() }
-                switch classify(entry.status) {
-                case let .file(fileBytes):
-                    hasEntries = true
-                    bytes += fileBytes
-                    items += 1
-                case .directory:
-                    hasEntries = true
+                if visited.isMultiple(of: 512) { try Task.checkCancellation() }
+                let st: stat
+                switch entry.status {
+                case let .success(value):
+                    st = value
+                case let .failure(failure):
+                    if failure.isPermissionDenied { contents.permissionErrors += 1 }
+                    return
+                }
+                guard st.st_dev == rootDevice else { return }
+                switch st.st_mode & S_IFMT {
+                case S_IFDIR where includingSubfolders:
+                    contents.hasSubfolders = true
                     stack.append(entry.path)
-                case .permissionDenied:
-                    permissionErrors += 1
-                case .skip:
+                case S_IFDIR:
+                    contents.entries.append(.folder(name: entry.name, path: entry.path))
+                case S_IFREG:
+                    let bytes = POSIXWalk.allocatedBytes(from: st)
+                    let isLinked = st.st_nlink > 1
+                    if !includingSubfolders {
+                        let node = DiskTreeNode(name: entry.name, path: entry.path, bytes: bytes, itemCount: 1, kind: .file)
+                        contents.entries.append(.file(node, link: isLinked ? st.st_ino : nil))
+                    } else if isLinked {
+                        contents.links.append((st.st_ino, bytes))
+                    } else {
+                        contents.bytes += bytes
+                        contents.items += 1
+                    }
+                default:
                     break
                 }
             }
-            if let failure, failure.isPermissionDenied {
-                permissionErrors += 1
-            }
+            if let failure, failure.isPermissionDenied { contents.permissionErrors += 1 }
         }
-        return (bytes, items, permissionErrors, hasEntries)
+        return contents
     }
 }

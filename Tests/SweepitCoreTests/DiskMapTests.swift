@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import SweepitCore
 
@@ -258,6 +259,99 @@ struct DiskMapScannerTests {
         #expect(final.completedEntries == 6 && final.totalEntries == 6)
         #expect(final.root.children.count == 6)
         #expect(snapshots.dropLast().allSatisfy { !$0.isComplete })
+    }
+
+    @Test("A hard link shared by a root file and a folder counts as the root's file")
+    func rootFilesClaimHardLinksFirst() async throws {
+        let root = try makeFixtureRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try writeFile("\(root)/flat/pkg.dat", bytes: 64_000)
+        try FileManager.default.linkItem(atPath: "\(root)/flat/pkg.dat", toPath: "\(root)/top.dat")
+
+        let single = try allocated("\(root)/top.dat")
+        for depth in [1, 2] {
+            let tree = try await DiskMapScanner(maxTreeDepth: depth).scan(rootPath: root).root
+            #expect(tree.node(atPath: "\(root)/top.dat")?.bytes == single, "depth \(depth)")
+            let flat = try #require(tree.node(atPath: "\(root)/flat"))
+            #expect(flat.bytes == 0 && flat.itemCount == 0 && !flat.hasUnloadedChildren, "depth \(depth)")
+        }
+    }
+
+    /// Folders of different depths that all share one hard-linked file, next to files, a bundle and an empty folder.
+    private func makeLinkedFixture() throws -> String {
+        let root = try makeFixtureRoot()
+        try writeFile("\(root)/top.bin", bytes: 5_000)
+        try writeFile("\(root)/a/pkg.dat", bytes: 64_000)
+        for folder in ["a/x", "b", "b/y/deep", "c/z", "Tool.app/Contents", "d"] {
+            try writeFile("\(root)/\(folder)/own.bin", bytes: 9_000)
+            try FileManager.default.linkItem(atPath: "\(root)/a/pkg.dat", toPath: "\(root)/\(folder)/link.dat")
+        }
+        for index in 0..<40 {
+            try writeFile("\(root)/d/s\(index)/f.bin", bytes: 4_096 * (index % 5 + 1))
+        }
+        try FileManager.default.createDirectory(atPath: "\(root)/empty", withIntermediateDirectories: true)
+        return root
+    }
+
+    @Test("Any number of workers gives the same tree")
+    func workersDoNotChangeTheTree() async throws {
+        let root = try makeLinkedFixture()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for depth in 1...4 {
+            let one = try await DiskMapScanner(maxTreeDepth: depth, maxConcurrentWorkers: 1).scan(rootPath: root)
+            #expect(one.root.itemCount == 48, "depth \(depth)")
+            for _ in 0..<10 {
+                let four = try await DiskMapScanner(maxTreeDepth: depth, maxConcurrentWorkers: 4).scan(rootPath: root)
+                #expect(four.root == one.root, "depth \(depth)")
+                #expect(four.totalEntries == one.totalEntries)
+            }
+        }
+    }
+
+    @Test("Progress only grows, shows whole folders and counts a hard link once")
+    func progressCountsLinksOnce() async throws {
+        let root = try makeLinkedFixture()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let seen = Mutex<[DiskMapSnapshot]>([])
+        let final = try await DiskMapScanner().scan(rootPath: root) { snapshot in
+            seen.withLock { $0.append(snapshot) }
+            // Progress comes at most every 0.1 s, so wait to get more than one.
+            Thread.sleep(forTimeInterval: 0.11)
+        }
+
+        let snapshots = seen.withLock { $0 } + [final]
+        #expect(snapshots.count > 2)
+        // What each folder holds besides the shared file.
+        let ownItems = ["top.bin": 1, "a": 1, "b": 2, "c": 1, "Tool.app": 1, "d": 41, "empty": 0]
+        for (previous, next) in zip(snapshots, snapshots.dropFirst()) {
+            #expect(previous.completedEntries < next.completedEntries)
+            #expect(previous.root.bytes <= next.root.bytes)
+        }
+        for snapshot in snapshots {
+            let children = snapshot.root.children
+            #expect(snapshot.totalEntries == 7)
+            #expect(snapshot.completedEntries == children.count)
+            let hasLink = children.contains { !["top.bin", "empty"].contains($0.name) }
+            let own = children.reduce(0) { $0 + (ownItems[$1.name] ?? 0) }
+            #expect(snapshot.root.itemCount == own + (hasLink ? 1 : 0))
+        }
+    }
+
+    @Test("Stops when cancelled while folders are being read")
+    func cancellationWhileRunning() async throws {
+        let root = try makeLinkedFixture()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let calls = Mutex(0)
+        let task = Task {
+            try await DiskMapScanner(maxConcurrentWorkers: 1).scan(rootPath: root) { _ in
+                calls.withLock { $0 += 1 }
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+        #expect(calls.withLock { $0 } == 1)
     }
 
     @Test("Missing roots produce an empty, complete snapshot")
