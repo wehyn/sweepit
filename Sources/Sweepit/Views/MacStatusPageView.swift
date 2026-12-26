@@ -141,7 +141,7 @@ struct MacStatusPageView: View {
                         detail: batteryDescription(for: battery),
                         dot: batteryWarning(for: battery)
                     )
-                    .help(battery.powerWatts.map { String(format: "%.1f W", $0) } ?? "")
+                    .help(batteryPower(for: battery))
                 }
             }
             GridRow {
@@ -243,10 +243,20 @@ struct MacStatusPageView: View {
     }
 
     private func batteryDescription(for battery: BatteryMetrics) -> String {
-        if let minutes = battery.timeRemainingMinutes {
-            return duration(minutes: minutes) + (battery.isCharging ? " until full" : " left")
+        let time = battery.timeRemainingMinutes.map(duration)
+        return switch battery.powerSource {
+        case .adapter: "Using power adapter"
+        case .adapterCharging: time.map { "Adapter, full in \($0)" } ?? "Charging from adapter"
+        case .adapterAndBattery: "Adapter and battery"
+        case .battery: time.map { "\($0) left" } ?? "Using battery"
         }
-        return battery.isCharging ? "Charging" : battery.isPluggedIn ? "Plugged in" : "On battery power"
+    }
+
+    private func batteryPower(for battery: BatteryMetrics) -> String {
+        [
+            battery.powerWatts.map { String(format: "Battery %.1f W", $0) },
+            battery.adapterWatts.map { "Adapter up to \($0) W" }
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func duration(minutes: Int) -> String {

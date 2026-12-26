@@ -8,6 +8,7 @@ struct MetricCounterReaders: Sendable {
     var cpuTicks: @Sendable () -> CPUTicks? = { NativeMetricReaders.readCPUTicks() }
     var networkBytes: @Sendable () -> (bytesIn: UInt64, bytesOut: UInt64) = { NativeMetricReaders.readNetworkBytes() }
     var diskIOBytes: @Sendable () -> (read: UInt64, write: UInt64) = { NativeMetricReaders.readDiskIOBytes() }
+    var battery: @Sendable () -> BatteryMetrics? = { NativeMetricReaders.readBattery() }
     var chipTemperature: @Sendable () -> Double? = { ChipThermometer.shared.hottest() }
 }
 
@@ -19,6 +20,7 @@ public final class SystemMetricsSampler: Sendable {
         var lastCPUTicks: CPUTicks?
         var lastNetworkBytes: (bytesIn: UInt64, bytesOut: UInt64)?
         var lastDiskBytes: (read: UInt64, write: UInt64)?
+        var drain = DrainTracker()
     }
 
     let readers: MetricCounterReaders
@@ -63,7 +65,7 @@ public final class SystemMetricsSampler: Sendable {
         let memory = NativeMetricReaders.readMemory()
         let currentNet = readers.networkBytes()
         let currentDisk = readers.diskIOBytes()
-        let battery = NativeMetricReaders.readBattery()
+        let batteryReading = readers.battery()
         let thermal = ThermalLevel(processInfoState: ProcessInfo.processInfo.thermalState)
 
         let previous = state.withLock { s -> SamplerState in
@@ -74,6 +76,9 @@ public final class SystemMetricsSampler: Sendable {
             s.lastDiskBytes = currentDisk
             return prev
         }
+        let isDrainSteady = state.withLock { $0.drain.isSteady(after: batteryReading) }
+        var battery = batteryReading
+        battery?.isDrainSteady = isDrainSteady
 
         let elapsedSeconds: Double = if let prevNanos = previous.lastTimestampNanos, nowNanos > prevNanos {
             Double(nowNanos - prevNanos) / 1_000_000_000.0

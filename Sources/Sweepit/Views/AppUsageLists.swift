@@ -68,22 +68,13 @@ struct AppUsageList: View {
         OtherProcessesRow {
             RowValue(text: ByteFormatting.memory(from: latest.otherMemoryBytes))
         }
-        if apps.count > shortListCount {
-            RowDivider(leading: SweepitTokens.cardPadding)
-            Button { isExpanded.toggle() } label: {
-                Text(isExpanded ? "Show fewer" : "Show all \(apps.count) apps")
-                    .font(.body)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(RowButtonStyle())
-        }
+        showAllButton(count: apps.count)
     }
 
     @ViewBuilder
     private func cpuRows(_ latest: AppUsageSnapshot) -> some View {
-        let shown = usage.byCPU.apps.prefix(shortListCount)
+        let apps = usage.byCPU.apps
+        let shown = isExpanded ? apps : Array(apps.prefix(shortListCount))
         let highest = max(latest.otherCPUPercent, shown.map(\.cpuPercent).max() ?? 0)
         Group {
             ForEach(shown) { app in
@@ -101,6 +92,22 @@ struct AppUsageList: View {
             }
         }
         .help("100% is one core working flat out, so busy apps can go above it")
+        showAllButton(count: apps.count)
+    }
+
+    @ViewBuilder
+    private func showAllButton(count: Int) -> some View {
+        if count > shortListCount {
+            RowDivider(leading: SweepitTokens.cardPadding)
+            Button { isExpanded.toggle() } label: {
+                Text(isExpanded ? "Show fewer" : "Show all \(count) apps")
+                    .font(.body)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RowButtonStyle())
+        }
     }
 }
 
