@@ -308,12 +308,93 @@ struct DiskMapScannerTests {
         }
     }
 
-    @Test("Progress only grows, shows whole folders and counts a hard link once")
-    func progressCountsLinksOnce() async throws {
+    @Test("Splitting folders between jobs gives the same tree")
+    func splittingDoesNotChangeTheTree() async throws {
+        let root = try makeLinkedFixture()
+        let locked = "\(root)/d/s0/locked"
+        defer {
+            chmod(locked, 0o700)
+            try? FileManager.default.removeItem(atPath: root)
+        }
+        // Only empty folders, so just `hasUnloadedChildren` tells that there is something inside.
+        for index in 0..<5 {
+            try FileManager.default.createDirectory(atPath: "\(root)/hollow/in/e\(index)", withIntermediateDirectories: true)
+        }
+        try writeFile("\(locked)/hidden.bin", bytes: 9_000)
+        try #require(chmod(locked, 0) == 0)
+
+        for depth in 1...4 {
+            var whole = DiskMapScanner(maxTreeDepth: depth, maxConcurrentWorkers: 1)
+            whole.entriesPerJob = .max
+            let expected = try await whole.scan(rootPath: root)
+            #expect(expected.root.itemCount == 48, "depth \(depth)")
+            #expect(expected.permissionErrorCount == 1, "depth \(depth)")
+            if depth < 3 {
+                let hollow = expected.root.node(atPath: depth == 1 ? "\(root)/hollow" : "\(root)/hollow/in")
+                #expect(hollow?.hasUnloadedChildren == true, "depth \(depth)")
+            }
+            for workers in [1, 4] {
+                for limit in [1, 7] {
+                    var split = DiskMapScanner(maxTreeDepth: depth, maxConcurrentWorkers: workers)
+                    split.entriesPerJob = limit
+                    for _ in 0..<5 {
+                        let actual = try await split.scan(rootPath: root)
+                        #expect(actual.root == expected.root, "depth \(depth), \(workers) workers, limit \(limit)")
+                        #expect(actual.permissionErrorCount == expected.permissionErrorCount)
+                        #expect(actual.totalEntries == expected.totalEntries)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A folder with only empty folders in it: `count` entries to list, then as many folders to open.
+    private func makeEmptyFolders(_ count: Int) throws -> (root: String, reader: (Int) -> FolderReader) {
+        let root = try makeFixtureRoot()
+        for index in 0..<count {
+            try FileManager.default.createDirectory(atPath: "\(root)/e\(index)", withIntermediateDirectories: false)
+        }
+        var st = stat()
+        try #require(lstat(root, &st) == 0)
+        let device = st.st_dev
+        return (root, { FolderReader(rootDevice: device, entriesPerJob: $0) })
+    }
+
+    @Test("A job stops at its limit and hands back the folders it did not open, counting empty ones")
+    func jobStopsAtLimit() throws {
+        let (root, reader) = try makeEmptyFolders(20)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        // Opening the root and listing 20 entries makes 21, so 4 more folders are opened.
+        let part = try reader(25).read([root], includingSubfolders: true)
+        #expect(part.hasSubfolders)
+        #expect(Set(part.unreadFolders).count == 16)
+        let rest = try reader(25).read(part.unreadFolders, includingSubfolders: true)
+        #expect(rest.unreadFolders.isEmpty)
+    }
+
+    @Test("A cancelled job stops among empty folders")
+    func cancellationAmongEmptyFolders() async throws {
+        // Fewer entries than the 512 between two checks, so only opening the folders can reach one.
+        let (root, reader) = try makeEmptyFolders(400)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let wholeFolder = reader(.max)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try wholeFolder.read([root], includingSubfolders: true)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    // With one level shown and a limit of 1, every folder with subfolders is split into parts.
+    @Test("Progress only grows, shows whole folders and counts a hard link once", arguments: [(2, 4_000), (1, 1)])
+    func progressCountsLinksOnce(depth: Int, entriesPerJob: Int) async throws {
         let root = try makeLinkedFixture()
         defer { try? FileManager.default.removeItem(atPath: root) }
         let seen = Mutex<[DiskMapSnapshot]>([])
-        let final = try await DiskMapScanner().scan(rootPath: root) { snapshot in
+        var scanner = DiskMapScanner(maxTreeDepth: depth)
+        scanner.entriesPerJob = entriesPerJob
+        let final = try await scanner.scan(rootPath: root) { snapshot in
             seen.withLock { $0.append(snapshot) }
             // Progress comes at most every 0.1 s, so wait to get more than one.
             Thread.sleep(forTimeInterval: 0.11)
@@ -441,5 +522,21 @@ struct DiskReclaimIndexTests {
         )
         let other = DiskTreeNode(id: "other::/fixture", name: "Other", path: "/fixture", bytes: 1, itemCount: 1, kind: .otherGroup)
         #expect(DiskReclaimIndex(snapshot: snapshot).match(for: other) == nil)
+    }
+
+    @Test("Refreshing a folder drops earlier scans inside it and keeps everything else")
+    func replaceFolder() {
+        func node(_ path: String, bytes: Int64) -> DiskTreeNode {
+            DiskTreeNode(name: path, path: path, bytes: bytes, itemCount: 1, kind: .directory)
+        }
+        let paths = ["/L", "/L/X", "/L/X/a", "/L/X/a/b", "/L/X2", "/L/Y"]
+        var scans = Dictionary(uniqueKeysWithValues: paths.map { ($0, node($0, bytes: 1)) })
+
+        scans.replaceFolder(at: "/L/X", with: node("/L/X", bytes: 2))
+        #expect(Set(scans.keys) == ["/L", "/L/X", "/L/X2", "/L/Y"])
+        #expect(scans["/L/X"]?.bytes == 2)
+
+        scans.replaceFolder(at: "/", with: node("/", bytes: 3))
+        #expect(Set(scans.keys) == ["/"])
     }
 }

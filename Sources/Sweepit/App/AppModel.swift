@@ -87,6 +87,8 @@ final class AppModel {
     private(set) var diskReclaimIndex = DiskReclaimIndex.empty
     /// Subtrees scanned on drill-down, keyed by path; consulted before the root snapshot.
     var diskMapLoadedSubtrees: [String: DiskTreeNode] = [:]
+    /// Sweepit removed files since the map was scanned.
+    var isDiskMapOutdated = false
     let diskMapScanner: DiskMapScanner
     var diskMapTask: Task<Void, Never>?
     var diskMapDrillTask: Task<Void, Never>?
@@ -556,6 +558,7 @@ final class AppModel {
         cleanProgress = nil
         reloadOperationHistory()
         refreshStatus()
+        markDiskMapOutdated()
     }
 
     /// Stops after the file being removed now. Everything already removed stays removed; the rest is

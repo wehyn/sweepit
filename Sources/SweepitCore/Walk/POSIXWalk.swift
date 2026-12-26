@@ -110,8 +110,9 @@ enum POSIXWalk {
     /// Same entries as `forEachStat`, with far fewer system calls: `getattrlistbulk` returns many files at once.
     /// Only for showing sizes. Anything that decides about a removal uses `forEachStat`.
     ///
-    /// Only regular files use the bulk data, and of their mode only the file type is filled in. Everything else is
-    /// looked up as in `forEachStat`: for a mount point, bulk data describes the folder underneath, not the volume.
+    /// Only regular files with a size on disk use the bulk data, and of their mode only the file type is filled in.
+    /// Everything else is looked up as in `forEachStat`: for a mount point, bulk data describes the folder
+    /// underneath, not the volume.
     /// When a bulk read fails or makes no sense, `forEachStat` reads the folder and `body` gets the entries it
     /// has not seen yet.
     @discardableResult
@@ -120,6 +121,14 @@ enum POSIXWalk {
         read: BulkRead = readBulk,
         _ body: (StatEntry) throws -> Void
     ) rethrows -> POSIXFailure? {
+        // Opening a folder that exists only in the cloud would download its listing and wait. With this off it fails.
+        // Never do this in `forEachStat` or for the process: the idle check ignores folders it can't list, so an
+        // active project would look idle and its build folders would be offered for cleaning.
+        let cloudFetch = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let oldPolicy = getiopolicy_np(cloudFetch, IOPOL_SCOPE_THREAD)
+        if oldPolicy >= 0 { setiopolicy_np(cloudFetch, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) }
+        defer { if oldPolicy >= 0 { setiopolicy_np(cloudFetch, IOPOL_SCOPE_THREAD, oldPolicy) } }
+
         let folder = open(dirPath, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
         guard folder >= 0 else { return POSIXFailure(code: errno) }
         defer { close(folder) }
@@ -191,7 +200,7 @@ private struct BulkEntry {
 
     let length: Int
     let name: UnsafePointer<CChar>
-    /// Set only for a regular file with every attribute present.
+    /// Set only for a regular file with every attribute present and a size on disk.
     let regularFile: stat?
 
     /// The kernel packs an entry as its length, the set of attributes it returned, and then those attributes in a
@@ -235,7 +244,8 @@ private struct BulkEntry {
               let modified = fields.next(timespec.self),
               let inode = fields.next(UInt64.self),
               let links = fields.next(UInt32.self),
-              let allocated = fields.next(off_t.self), allocated >= 0
+              // For a few compressed files bulk data says 0 bytes where a lookup says 4 KB, so 0 is looked up.
+              let allocated = fields.next(off_t.self), allocated > 0
         else { return nil }
         var st = stat()
         st.st_mode = S_IFREG

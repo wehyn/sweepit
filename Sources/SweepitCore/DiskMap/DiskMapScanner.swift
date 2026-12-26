@@ -12,6 +12,8 @@ import Synchronization
 public struct DiskMapScanner: Sendable {
     public let maxTreeDepth: Int
     public let maxConcurrentWorkers: Int
+    /// A job that sums a folder hands the rest to other jobs after this many entries.
+    var entriesPerJob = 4_000
 
     private static let bundleExtensions: Set<String> = [
         "app", "appex", "bundle", "framework", "kext", "plugin", "xpc",
@@ -86,11 +88,11 @@ public struct DiskMapScanner: Sendable {
             return finished(emptyRoot, permissionErrors: 0, entries: 0)
         }
 
-        let reader = FolderReader(rootDevice: rootStat.st_dev)
+        let reader = FolderReader(rootDevice: rootStat.st_dev, entriesPerJob: entriesPerJob)
         let rootKind = Self.kind(forDirectoryNamed: rootName)
 
         // The root's own files claim their hard links before any folder does.
-        let rootContents = try reader.read(root, includingSubfolders: false)
+        let rootContents = try reader.read([root], includingSubfolders: false)
         var rootLinks = Set<UInt64>()
         let files = rootContents.entries.compactMap { $0.file(claiming: &rootLinks) }
         var tree = FolderTree(maxDepth: maxTreeDepth)
@@ -120,22 +122,40 @@ public struct DiskMapScanner: Sendable {
         try await withThrowingTaskGroup(of: (Int, FolderContents).self) { group in
             // Listing a folder appends its subfolders, so `folders` is also the queue.
             var nextIndex = 0
+            // The rest of folders that were too big for one job. They go first.
+            var splitParts: [(index: Int, paths: [String])] = []
             var running = 0
             func fillWorkers() {
-                while running < maxConcurrentWorkers, nextIndex < tree.folders.count {
-                    let index = nextIndex
-                    let path = tree.folders[index].path
+                while running < maxConcurrentWorkers {
+                    let index: Int
+                    let paths: [String]
+                    if let part = splitParts.popLast() {
+                        (index, paths) = part
+                    } else if nextIndex < tree.folders.count {
+                        index = nextIndex
+                        paths = [tree.folders[index].path]
+                        nextIndex += 1
+                    } else {
+                        return
+                    }
                     let isListed = tree.isListed(index)
-                    nextIndex += 1
                     running += 1
-                    group.addTask { (index, try reader.read(path, includingSubfolders: !isListed)) }
+                    group.addTask {
+                        try Task.checkCancellation()
+                        return (index, try reader.read(paths, includingSubfolders: !isListed))
+                    }
                 }
             }
             fillWorkers()
             while let (index, contents) = try await group.next() {
                 running -= 1
                 let top = tree.folders[index].topFolder
-                unfinishedParts[top] += tree.finish(index, with: contents) - 1
+                let unread = contents.unreadFolders
+                let newParts = min(4, unread.count)
+                for part in 0..<newParts {
+                    splitParts.append((index, stride(from: part, to: unread.count, by: newParts).map { unread[$0] }))
+                }
+                unfinishedParts[top] += tree.finish(index, with: contents) + newParts - 1
                 fillWorkers()
                 guard unfinishedParts[top] == 0 else { continue }
                 finishedChildren.append(tree.node(top, claiming: &finishedLinks, permissionErrors: &finishedErrors))
@@ -168,7 +188,7 @@ public struct DiskMapScanner: Sendable {
 
 /// What one job found in a folder. Hard links stay apart until the tree is put together, so which tile counts
 /// one doesn't depend on which job finished first.
-private struct FolderContents: Sendable {
+struct FolderContents: Sendable {
     enum Entry: Sendable {
         /// `link` is the inode of a file with more than one hard link.
         case file(DiskTreeNode, link: UInt64?)
@@ -189,9 +209,20 @@ private struct FolderContents: Sendable {
     var hasSubfolders = false
     var links: [(inode: UInt64, bytes: Int64)] = []
     var permissionErrors = 0
+    /// Folders the job found but left for other jobs.
+    var unreadFolders: [String] = []
+
+    /// Adds the totals of another job for the same folder.
+    mutating func addTotals(of other: FolderContents) {
+        bytes += other.bytes
+        items += other.items
+        hasSubfolders = hasSubfolders || other.hasSubfolders
+        links += other.links
+        permissionErrors += other.permissionErrors
+    }
 }
 
-/// The folders the map shows, each read by its own job.
+/// The folders the map shows. Each is read by its own job, or by several if only its total is shown.
 private struct FolderTree {
     struct Folder {
         let name: String
@@ -229,8 +260,12 @@ private struct FolderTree {
         }
     }
 
-    /// Stores what a job found and returns how many subfolders still have to be read.
+    /// Stores what a job found and returns how many subfolders were added to `folders`.
     mutating func finish(_ index: Int, with contents: FolderContents) -> Int {
+        guard isListed(index) else {
+            folders[index].contents.addTotals(of: contents)
+            return 0
+        }
         let firstSubfolder = folders.count
         folders[index].contents = contents
         folders[index].firstSubfolder = firstSubfolder
@@ -273,21 +308,26 @@ private struct FolderTree {
 }
 
 /// Reads folders on the root's volume without following symlinks.
-private struct FolderReader: Sendable {
+struct FolderReader: Sendable {
     let rootDevice: dev_t
+    let entriesPerJob: Int
 
-    /// Lists `path`, or with `includingSubfolders` sums everything below it without building nodes.
-    /// Other volumes, symlinks and special files are left out.
-    func read(_ path: String, includingSubfolders: Bool) throws -> FolderContents {
-        try Task.checkCancellation()
+    /// Lists `paths`, or with `includingSubfolders` sums everything below them without building nodes, up to about
+    /// `entriesPerJob` entries. Other volumes, symlinks and special files are left out.
+    func read(_ paths: [String], includingSubfolders: Bool) throws -> FolderContents {
         var contents = FolderContents()
-        var stack = [path]
+        var stack = paths
         var visited = 0
+        func countVisit() throws {
+            visited += 1
+            if visited.isMultiple(of: 512) { try Task.checkCancellation() }
+        }
 
         while let folder = stack.popLast() {
-            let failure = try POSIXWalk.forEachStat(in: folder) { entry in
-                visited += 1
-                if visited.isMultiple(of: 512) { try Task.checkCancellation() }
+            // Opening a folder is work too, even an empty one.
+            try countVisit()
+            let failure = try POSIXWalk.forEachStatInBulk(in: folder) { entry in
+                try countVisit()
                 let st: stat
                 switch entry.status {
                 case let .success(value):
@@ -320,6 +360,10 @@ private struct FolderReader: Sendable {
                 }
             }
             if let failure, failure.isPermissionDenied { contents.permissionErrors += 1 }
+            if visited >= entriesPerJob {
+                contents.unreadFolders = stack
+                break
+            }
         }
         return contents
     }
