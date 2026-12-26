@@ -26,7 +26,10 @@ extension AppModel {
     var showsActionBar: Bool {
         if isCleaning && apps.pendingAction == nil { return true }
         switch page {
-        case .home, .tier(.safe), .tier(.review), .item: return !scanSnapshot.items.isEmpty
+        case .home, .tier(.safe), .tier(.review): return !scanSnapshot.items.isEmpty
+        case .item(let id):
+            // Sweepit never removes Manual items, so a Clean button there would suggest it does.
+            return !scanSnapshot.items.isEmpty && scanSnapshot.items.first { $0.id == id }?.risk != .manual
         default: return false
         }
     }
