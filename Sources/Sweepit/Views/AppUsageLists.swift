@@ -102,7 +102,7 @@ struct AppUsageList: View {
             Button { isExpanded.toggle() } label: {
                 Text(isExpanded ? "Show fewer" : "Show all \(count) apps")
                     .font(.body)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(SweepitColor.accentText)
                     .frame(maxWidth: .infinity, minHeight: 40)
                     .contentShape(Rectangle())
             }
