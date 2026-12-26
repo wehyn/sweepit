@@ -41,6 +41,7 @@ struct PanelRootView: View {
         }
         .frame(width: SweepitTokens.panelWidth, height: SweepitTokens.panelHeight)
         .background(keyboardShortcuts)
+        .followsSystemAppearance()
         .onAppear {
             model.setPanelVisible(true)
             model.startScanIfNeeded()
