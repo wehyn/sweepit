@@ -55,7 +55,7 @@ struct SettingsInsightsSection: View {
             } label: {
                 SettingsLabel(
                     title: model.insights.defaultProjectRoots?.isEmpty == true && added.isEmpty ? "No project folders found" : "Project folders",
-                    subtitle: model.insights.projectFolderMessage ?? "Sweepit looks here for old build folders.",
+                    subtitle: model.insights.projectFolderMessage ?? "Sweepit looks here for build folders in projects you haven't touched for 14 days. Your code is never removed.",
                     isWarning: model.insights.projectFolderMessage != nil
                 )
             }
