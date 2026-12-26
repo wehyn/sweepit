@@ -41,16 +41,23 @@ public struct DirectoryWalker: Sendable {
     typealias OtherVolumeCheck = @Sendable (_ path: String, _ st: stat, _ rootDevice: dev_t) -> Bool
 
     private let isOnOtherVolume: OtherVolumeCheck
+    /// Reads folders with `forEachStatInBulk`. Off unless asked for: only scans that show sizes turn it on, and
+    /// nothing that runs before or during a removal may.
+    let readsInBulk: Bool
     /// Called with how many files or folders could not be read for lack of permission. `ScanEngine` uses it to tell an empty
     /// result from a check that could not look.
     var onUnreadable: (@Sendable (Int) -> Void)?
 
-    public init() {
-        self.init(isOnOtherVolume: { _, st, rootDevice in POSIXWalk.isOnOtherVolume(st, rootDevice: rootDevice) })
+    public init(readsInBulk: Bool = false) {
+        self.init(
+            readsInBulk: readsInBulk,
+            isOnOtherVolume: { _, st, rootDevice in POSIXWalk.isOnOtherVolume(st, rootDevice: rootDevice) }
+        )
     }
 
     /// Lets tests simulate a mounted volume without mounting anything.
-    init(isOnOtherVolume: @escaping OtherVolumeCheck) {
+    init(readsInBulk: Bool = false, isOnOtherVolume: @escaping OtherVolumeCheck) {
+        self.readsInBulk = readsInBulk
         self.isOnOtherVolume = isOnOtherVolume
     }
 
@@ -159,7 +166,7 @@ public struct DirectoryWalker: Sendable {
                 try Task.checkCancellation()
             }
 
-            let openFailure = try POSIXWalk.forEachStat(in: dirPath) { entry in
+            let openFailure = try forEachStat(in: dirPath) { entry in
                 if !excludedPaths.isEmpty && excludedPaths.contains(entry.path) {
                     return
                 }
@@ -250,6 +257,14 @@ public struct DirectoryWalker: Sendable {
             matchedPaths: matched,
             containsOtherVolume: containsOtherVolume
         )
+    }
+
+    private func forEachStat(
+        in folder: String, _ body: (POSIXWalk.StatEntry) throws -> Void
+    ) rethrows -> POSIXFailure? {
+        readsInBulk
+            ? try POSIXWalk.forEachStatInBulk(in: folder, body)
+            : try POSIXWalk.forEachStat(in: folder, body)
     }
 
     private func modificationDate(from st: stat) -> Date {

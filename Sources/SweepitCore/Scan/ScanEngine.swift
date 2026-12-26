@@ -4,12 +4,12 @@ import Synchronization
 /// Runs storage probes concurrently and streams incremental `ScanSnapshot` updates.
 public struct ScanEngine: Sendable {
     private let probes: [any StorageProbe]
-    private let walker: DirectoryWalker
+    let walker: DirectoryWalker
     private let environment: ProbeEnvironment
 
     public init(
         probes: [any StorageProbe] = BuiltInProbes.all(),
-        walker: DirectoryWalker = DirectoryWalker(),
+        walker: DirectoryWalker = DirectoryWalker(readsInBulk: true),
         environment: ProbeEnvironment = .live()
     ) {
         self.probes = probes
