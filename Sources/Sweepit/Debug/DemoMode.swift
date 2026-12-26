@@ -99,6 +99,8 @@ enum DemoMode {
         file("Library/Logs/Old/app.log", 3)
         file("Library/Developer/Xcode/iOS DeviceSupport/iPhone 27.0/Symbols/lib", 22)
         file("Library/Developer/Xcode/Archives/2025/Old.xcarchive/data", 8)
+        // Shown under Manual.
+        file("Library/Application Support/com.abueammar.tinycast/images/a.png", 6)
         file(".Trash/old-video.mov", 11)
         file("Downloads/Installer-with-a-really-long-name-that-has-to-be-shortened.dmg", 14)
         file("Downloads/Tool.pkg", 5)
