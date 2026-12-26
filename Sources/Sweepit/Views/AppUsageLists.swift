@@ -66,7 +66,7 @@ struct AppUsageList: View {
             RowDivider()
         }
         OtherProcessesRow {
-            RowValue(text: ByteFormatting.memory(from: latest.otherMemoryBytes))
+            LiveNumber(text: ByteFormatting.memory(from: latest.otherMemoryBytes))
         }
         showAllButton(count: apps.count)
     }
@@ -129,7 +129,7 @@ private struct AppMemoryRow: View {
                 AppUsageIcon(bundlePath: app.bundlePath)
             } trailing: {
                 if !isClosed {
-                    RowValue(text: ByteFormatting.memory(from: app.memoryBytes))
+                    LiveNumber(text: ByteFormatting.memory(from: app.memoryBytes))
                         .padding(.leading, quitRoom)
                         .offset(x: showsQuit ? -quitRoom : 0)
                 }
@@ -223,7 +223,7 @@ private struct CPULevel: View {
     var body: some View {
         LevelBar(fraction: MetricsMath.normalizedBarFraction(cpuPercent: percent, maxProcessCPU: highest), color: tint)
             .frame(width: 64)
-        RowValue(text: String(format: percent >= 100 ? "%.0f%%" : "%.1f%%", percent))
+        LiveNumber(text: String(format: percent >= 100 ? "%.0f%%" : "%.1f%%", percent))
             .frame(width: 46, alignment: .trailing)
     }
 

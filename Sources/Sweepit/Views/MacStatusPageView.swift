@@ -177,12 +177,7 @@ struct MacStatusPageView: View {
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(value)
-                .font(.title.weight(.semibold))
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-                .fixedSize()
-                .rollingNumber(value)
+            LiveNumber(text: value, size: .large, color: valueColor)
         }
         .monospacedDigit()
         .accessibilityElement(children: .combine)
@@ -292,9 +287,7 @@ private struct SystemTile: View {
             .padding(.bottom, 4)
             HStack(spacing: 6) {
                 if let dot { StatusDot(color: dot) }
-                Text(value)
-                    .font(.title3.weight(.semibold))
-                    .rollingNumber(value)
+                LiveNumber(text: value, size: .medium)
             }
             Text(detail)
                 .font(.subheadline)
