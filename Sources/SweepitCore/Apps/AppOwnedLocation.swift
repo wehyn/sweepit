@@ -147,13 +147,7 @@ public enum AppOwnedLocation {
     /// Short two-part IDs (`com.foo`) only match exactly, plus a known file extension, so they
     /// can't claim a whole vendor namespace.
     public static func name(_ entryName: String, matchesBundleID bundleID: String) -> Bool {
-        let name = entryName.lowercased()
-        let id = bundleID.lowercased()
-        guard !id.isEmpty else { return false }
-        if name == id || bundleIDFileExtensions.contains(where: { name == id + "." + $0 }) {
-            return true
-        }
-        return id.split(separator: ".").count >= 3 && name.hasPrefix(id + ".")
+        BundleIDPattern(bundleID).matches(lowercasedName: entryName.lowercased())
     }
 
     /// A reverse-DNS style name with at least two non-empty components and no unusual characters.
@@ -182,5 +176,30 @@ public enum AppOwnedLocation {
         team.count == 10 && team.unicodeScalars.allSatisfy {
             ("A"..."Z").contains($0) || ("0"..."9").contains($0)
         }
+    }
+}
+
+/// The strings `AppOwnedLocation.name(_:matchesBundleID:)` compares a name with, built once per bundle ID
+/// because leftover matching checks every Library entry against every known app.
+struct BundleIDPattern: Sendable {
+    let bundleID: String
+    /// Lowercased names that match as a whole. Empty for an empty bundle ID, which matches nothing.
+    private let exactNames: [String]
+    /// Lowercased `bundleID + "."`, or nil when the ID is too short to claim everything below it.
+    private let prefix: String?
+
+    init(_ bundleID: String) {
+        self.bundleID = bundleID
+        let id = bundleID.lowercased()
+        exactNames = id.isEmpty ? [] : [id] + AppOwnedLocation.bundleIDFileExtensions.map { id + "." + $0 }
+        prefix = id.split(separator: ".").count >= 3 ? id + "." : nil
+    }
+
+    /// Compares whole strings on purpose. Checking for the ID first and the dot after it gives other
+    /// owners: Swift compares characters, and some (U+0D4E) join with the dot that follows them.
+    func matches(lowercasedName name: String) -> Bool {
+        if exactNames.contains(where: { name == $0 }) { return true }
+        guard let prefix else { return false }
+        return name.hasPrefix(prefix)
     }
 }

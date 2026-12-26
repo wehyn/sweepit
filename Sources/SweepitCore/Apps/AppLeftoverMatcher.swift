@@ -51,8 +51,8 @@ public struct AppLeftoverMatcher: Sendable {
         otherApps: [UnlistedApp],
         entries: [AppLibraryEntry]
     ) -> [String: [AppFolder]] {
-        let ids = apps.map { $0.bundleID.lowercased() }
-        let others = Set(otherApps.compactMap { $0.bundleID?.lowercased() })
+        let ids = apps.map { BundleIDPattern($0.bundleID.lowercased()) }
+        let others = Set(otherApps.compactMap { $0.bundleID?.lowercased() }).map(BundleIDPattern.init)
         var result: [String: [AppFolder]] = [:]
 
         for entry in entries {
@@ -92,18 +92,20 @@ public struct AppLeftoverMatcher: Sendable {
 
     /// The listed app with the longest bundle ID that `name` matches, if exactly one app has it
     /// and no unlisted app has an equally or more specific bundle ID.
-    static func nameOwner(_ name: String, ids: [String], others: Set<String>) -> NameMatch {
+    static func nameOwner(_ name: String, ids: [BundleIDPattern], others: [BundleIDPattern]) -> NameMatch {
+        let name = name.lowercased()
         var bestLength = -1
         var owners: [Int] = []
-        for (index, id) in ids.enumerated() where AppOwnedLocation.name(name, matchesBundleID: id) {
-            if id.count > bestLength {
-                bestLength = id.count
+        for (index, id) in ids.enumerated() where id.matches(lowercasedName: name) {
+            let length = id.bundleID.count
+            if length > bestLength {
+                bestLength = length
                 owners = [index]
-            } else if id.count == bestLength {
+            } else if length == bestLength {
                 owners.append(index)
             }
         }
-        let otherClaims = others.contains { AppOwnedLocation.name(name, matchesBundleID: $0) && $0.count >= bestLength }
+        let otherClaims = others.contains { $0.matches(lowercasedName: name) && $0.bundleID.count >= bestLength }
         if otherClaims { return .ambiguous }
         switch owners.count {
         case 0: return .none
@@ -118,8 +120,8 @@ public struct AppLeftoverMatcher: Sendable {
     func groupContainerOwner(
         _ name: String,
         apps: [InstalledApp],
-        ids: [String],
-        others: Set<String>,
+        ids: [BundleIDPattern],
+        others: [BundleIDPattern],
         otherSigning: [AppSigningInfo?]
     ) -> Int? {
         func isListed(in signing: AppSigningInfo) -> Bool {
@@ -152,7 +154,12 @@ public struct AppLeftoverMatcher: Sendable {
     /// A LaunchAgent belongs to an app when its file name or `Label` matches the bundle ID, it lists the
     /// bundle ID in `AssociatedBundleIdentifiers`, or its program lives inside the app bundle. One that
     /// also lists another known app there is shared and left alone.
-    func launchAgentOwner(_ entry: AppLibraryEntry, apps: [InstalledApp], ids: [String], others: Set<String>) -> Int? {
+    func launchAgentOwner(
+        _ entry: AppLibraryEntry,
+        apps: [InstalledApp],
+        ids: [BundleIDPattern],
+        others: [BundleIDPattern]
+    ) -> Int? {
         let ownerByFileName = Self.nameOwner(entry.name, ids: ids, others: others)
         if ownerByFileName == .ambiguous { return nil }
         guard let plist = Self.readLaunchAgent(at: entry.path) else { return ownerByFileName.index }
@@ -166,8 +173,8 @@ public struct AppLeftoverMatcher: Sendable {
         }
         var claimants = Set<Int>()
         for value in associated.map({ $0.lowercased() }) {
-            if others.contains(value) { return nil }
-            for (index, id) in ids.enumerated() where id == value {
+            if others.contains(where: { $0.bundleID == value }) { return nil }
+            for (index, id) in ids.enumerated() where id.bundleID == value {
                 claimants.insert(index)
             }
         }
