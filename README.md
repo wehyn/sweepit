@@ -38,7 +38,8 @@ open dist/Sweepit.app
 ```
 
 macOS asks for Sweepit's permissions again after every rebuild, unless you sign with your own certificate. A free one
-from Xcode works. Choose it once with a hash from `security find-identity -v -p codesigning`:
+from Xcode works: Settings › Accounts › Manage Certificates › + › Apple Development. Choose it once with its hash from
+`security find-identity -v -p codesigning`, and again when you replace an expired certificate:
 
 ```bash
 git config sweepit.signIdentity <hash>
