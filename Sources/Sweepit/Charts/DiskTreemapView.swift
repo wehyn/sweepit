@@ -102,15 +102,18 @@ private struct TreemapTileCell: View {
     let isSelected: Bool
     let isHovered: Bool
     let isQueued: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     private var cornerRadius: CGFloat {
         min(6, min(size.width, size.height) * 0.2)
     }
 
     private var neutralOpacity: Double {
-        if isSelected { return 0.36 }
-        if isHovered { return 0.24 }
-        return node.kind == .otherGroup ? 0.08 : 0.15
+        let isLight = colorScheme == .light
+        if isSelected { return isLight ? 0.24 : 0.36 }
+        if isHovered { return isLight ? 0.14 : 0.24 }
+        if node.kind == .otherGroup { return isLight ? 0.05 : 0.08 }
+        return isLight ? 0.08 : 0.15
     }
 
     /// Black reads better than white on both the green and the amber, in light and dark.
@@ -126,6 +129,13 @@ private struct TreemapTileCell: View {
                 if reclaim != nil && (isSelected || isHovered) {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(.white.opacity(isSelected ? 0.45 : 0.2))
+                }
+            }
+            .overlay {
+                // Pale tiles need an edge on a white card.
+                if colorScheme == .light && reclaim == nil {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.1))
                 }
             }
             .overlay(alignment: .topLeading) { label }

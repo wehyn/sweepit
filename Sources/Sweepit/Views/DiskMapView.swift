@@ -120,7 +120,7 @@ struct DiskMapView: View {
                     .truncationMode(.middle)
                     .frame(maxWidth: 110)
             }
-            .buttonStyle(.link)
+            .linkButton()
             .help(levelsUp == 1 ? "Up one folder (Esc or ←)" : DiskMapFormatting.abbreviatedPath(path))
         }
     }
