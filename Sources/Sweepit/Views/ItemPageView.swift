@@ -29,8 +29,10 @@ struct ItemPageView: View {
                 }
             }
         }
-        .onChange(of: item, initial: true) { _, item in
-            conflicts = item.map { model.openAppConflicts(for: [$0]) } ?? []
+        .task(id: item) {
+            // The notes of the last check stay until this one is done, so rows don't flicker.
+            guard let item, let found = await model.openAppConflicts(for: [item]) else { return }
+            conflicts = found
         }
     }
 
