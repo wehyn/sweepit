@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, notarize and publish
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select the newest Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          xcodes=(/Applications/Xcode_26*.app)
+          (( ${#xcodes[@]} > 0 )) || { echo "Xcode 26 is required" >&2; exit 1; }
+          sudo xcode-select -s "$(printf '%s\n' "${xcodes[@]}" | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Import the Developer ID certificate
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$APPLE_CERTIFICATE_P12_BASE64" ]] || { echo "APPLE_CERTIFICATE_P12_BASE64 is not configured" >&2; exit 1; }
+          [[ -n "$APPLE_CERTIFICATE_PASSWORD" ]] || { echo "APPLE_CERTIFICATE_PASSWORD is not configured" >&2; exit 1; }
+          keychain="$RUNNER_TEMP/sweepit-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)"
+          [[ -n "$identity" ]] || { echo "No Developer ID Application identity was imported" >&2; exit 1; }
+          echo "SWEEPIT_RELEASE_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Build, notarize and package Sweepit
+        env:
+          SWEEPIT_VERSION: ${{ github.ref_name }}
+          SWEEPIT_BUILD: ${{ github.run_number }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+        run: ./scripts/release.sh
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/Sweepit-*.zip dist/Sweepit-*.sha256 --generate-notes

@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported macOS and the first with Liquid Glass.
+        os: [macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Select the newest Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          xcodes=(/Applications/Xcode_26*.app)
+          (( ${#xcodes[@]} > 0 )) || { echo "Xcode 26 is required" >&2; exit 1; }
+          xcode="$(printf '%s\n' "${xcodes[@]}" | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - name: Build and test
+        run: ./scripts/check.sh --force
+
+  bundle:
+    name: Build the app bundle
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Select the newest Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          xcodes=(/Applications/Xcode_26*.app)
+          (( ${#xcodes[@]} > 0 )) || { echo "Xcode 26 is required" >&2; exit 1; }
+          sudo xcode-select -s "$(printf '%s\n' "${xcodes[@]}" | sort -V | tail -1)"
+      - name: Build Sweepit.app
+        env:
+          SWEEPIT_SIGN_IDENTITY: '-'
+          SWEEPIT_VERSION: '0.0.0'
+          SWEEPIT_BUILD: ${{ github.run_number }}
+        run: ./scripts/bundle.sh
+      - name: Verify the app signature
+        run: codesign --verify --deep --strict dist/Sweepit.app
+      - name: Upload the unsigned-for-distribution development bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sweepit-${{ github.sha }}
+          path: dist/Sweepit.app

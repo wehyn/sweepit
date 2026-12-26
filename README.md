@@ -37,6 +37,21 @@ chmod +x scripts/bundle.sh && ./scripts/bundle.sh
 open dist/Sweepit.app
 ```
 
+Pull requests and pushes to `main` run the same checks through GitHub Actions. A release is created by pushing a
+semantic version tag such as `v0.8.0`. The release workflow signs with a Developer ID Application certificate,
+notarizes the app, staples the ticket, verifies Gatekeeper acceptance and publishes a zip plus SHA-256 checksum.
+
+The release workflow needs these repository secrets:
+
+- `APPLE_CERTIFICATE_P12_BASE64`
+- `APPLE_CERTIFICATE_PASSWORD`
+- `APPLE_NOTARY_APPLE_ID`
+- `APPLE_NOTARY_TEAM_ID`
+- `APPLE_NOTARY_PASSWORD` (an app-specific password)
+
+Local builds still use `git config sweepit.signIdentity` when it is set. That setting is private to the checkout and
+is never read by the release workflow.
+
 macOS asks for Sweepit's permissions again after every rebuild, unless you sign with your own certificate. A free one
 from Xcode works: Settings › Accounts › Manage Certificates › + › Apple Development. Choose it once with its hash from
 `security find-identity -v -p codesigning`, and again when you replace an expired certificate:
