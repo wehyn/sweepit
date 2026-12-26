@@ -180,7 +180,7 @@ public enum AppSupportCacheRules {
                     try Task.checkCancellation()
                 }
 
-                let failure = POSIXWalk.forEachEntry(in: dir) { name in
+                let failure = POSIXWalk.forEachEntry(in: dir, directoriesOnly: true) { name in
                     guard !name.hasPrefix(".") else { return }
                     let childPath = POSIXWalk.childPath(dir, name)
                     guard case let .success(st) = POSIXWalk.lstatEntry(childPath),
