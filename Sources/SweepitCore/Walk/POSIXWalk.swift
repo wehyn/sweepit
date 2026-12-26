@@ -110,8 +110,9 @@ enum POSIXWalk {
     /// Same entries as `forEachStat`, with far fewer system calls: `getattrlistbulk` returns many files at once.
     /// Only for showing sizes. Anything that decides about a removal uses `forEachStat`.
     ///
-    /// Only regular files use the bulk data, and of their mode only the file type is filled in. Everything else is
-    /// looked up as in `forEachStat`: for a mount point, bulk data describes the folder underneath, not the volume.
+    /// Only regular files with a size on disk use the bulk data, and of their mode only the file type is filled in.
+    /// Everything else is looked up as in `forEachStat`: for a mount point, bulk data describes the folder
+    /// underneath, not the volume.
     /// When a bulk read fails or makes no sense, `forEachStat` reads the folder and `body` gets the entries it
     /// has not seen yet.
     @discardableResult
@@ -191,7 +192,7 @@ private struct BulkEntry {
 
     let length: Int
     let name: UnsafePointer<CChar>
-    /// Set only for a regular file with every attribute present.
+    /// Set only for a regular file with every attribute present and a size on disk.
     let regularFile: stat?
 
     /// The kernel packs an entry as its length, the set of attributes it returned, and then those attributes in a
@@ -235,7 +236,8 @@ private struct BulkEntry {
               let modified = fields.next(timespec.self),
               let inode = fields.next(UInt64.self),
               let links = fields.next(UInt32.self),
-              let allocated = fields.next(off_t.self), allocated >= 0
+              // For a few compressed files bulk data says 0 bytes where a lookup says 4 KB, so 0 is looked up.
+              let allocated = fields.next(off_t.self), allocated > 0
         else { return nil }
         var st = stat()
         st.st_mode = S_IFREG
