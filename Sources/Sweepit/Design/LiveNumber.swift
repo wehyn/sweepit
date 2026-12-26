@@ -5,13 +5,16 @@ import SwiftUI
 /// because SwiftUI's own (`rollingNumber`) keeps half a CPU core busy when readings arrive every second or so.
 struct LiveNumber: View {
     enum Size {
-        case large, medium, row
+        case large, medium, row, headline, callout, subheadline
 
         var font: Font {
             switch self {
             case .large: .title.weight(.semibold)
             case .medium: .title3.weight(.semibold)
             case .row: .body.weight(.medium)
+            case .headline: .headline
+            case .callout: .callout
+            case .subheadline: .subheadline
             }
         }
 
@@ -20,6 +23,9 @@ struct LiveNumber: View {
             case .large: (.title1, .semibold)
             case .medium: (.title3, .semibold)
             case .row: (.body, .medium)
+            case .headline: (.headline, .bold)
+            case .callout: (.callout, .regular)
+            case .subheadline: (.subheadline, .regular)
             }
             return .monospacedDigitSystemFont(ofSize: NSFont.preferredFont(forTextStyle: style).pointSize, weight: weight)
         }
@@ -46,6 +52,24 @@ struct LiveNumber: View {
     }
 }
 
+/// One line of text with numbers in it, rolled like `LiveNumber`. When there is no room for all of it, it becomes
+/// normal text, which can wrap or be shortened.
+struct LiveLine: View {
+    let text: String
+    let size: LiveNumber.Size
+    var color = Color.primary
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            LiveNumber(text: text, size: size, color: color)
+            Text(text)
+                .font(size.font.monospacedDigit())
+                .foregroundStyle(color)
+                .rollingNumber(text)
+        }
+    }
+}
+
 private struct RollingGlyphs: NSViewRepresentable {
     let text: String
     let font: NSFont
@@ -61,8 +85,13 @@ private struct RollingGlyphs: NSViewRepresentable {
 }
 
 private final class RollingGlyphsView: NSView {
-    /// From right to left, so the unit stays put when the number gets longer.
-    private var glyphs: [GlyphLayer] = []
+    /// Counted from the right, per word, so units and words stay put when a number gets longer.
+    private struct Place: Hashable {
+        var word = 0
+        var character = 0
+    }
+
+    private var glyphs: [Place: GlyphLayer] = [:]
 
     override var isFlipped: Bool { true }
 
@@ -76,14 +105,21 @@ private final class RollingGlyphsView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        while glyphs.count > text.count { glyphs.removeLast().removeFromSuperlayer() }
+        var unused = glyphs
+        var place = Place()
         var end = text.utf16.count
-        for (index, character) in text.reversed().enumerated() {
-            if index == glyphs.count {
-                glyphs.append(GlyphLayer())
-                layer?.addSublayer(glyphs[index])
+        for character in text.reversed() {
+            if character == " " {
+                place = Place(word: place.word + 1)
+                end -= 1
+                continue
             }
-            let glyph = glyphs[index]
+            let glyph = glyphs[place] ?? GlyphLayer()
+            if unused.removeValue(forKey: place) == nil {
+                glyphs[place] = glyph
+                layer?.addSublayer(glyph)
+            }
+            place.character += 1
             let start = end - character.utf16.count
             let x = CTLineGetOffsetForStringIndex(line, start, nil)
             let width = CTLineGetOffsetForStringIndex(line, end, nil) - x
@@ -104,11 +140,15 @@ private final class RollingGlyphsView: NSView {
             glyph.origin = CGPoint(x: x - glyph.frame.minX, y: font.ascender.rounded())
             glyph.setNeedsDisplay()
         }
+        for (place, glyph) in unused {
+            glyph.removeFromSuperlayer()
+            glyphs[place] = nil
+        }
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        for glyph in glyphs {
+        for glyph in glyphs.values {
             glyph.contentsScale = window?.backingScaleFactor ?? 2
             glyph.setNeedsDisplay()
         }

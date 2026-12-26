@@ -119,14 +119,10 @@ struct PanelRow<Leading: View, Trailing: View>: View {
 /// Trailing size, tabular so columns line up.
 struct RowValue: View {
     let text: String
+    var color = Color.primary
 
     var body: some View {
-        Text(text)
-            .font(.body.weight(.medium))
-            .monospacedDigit()
-            .lineLimit(1)
-            .fixedSize()
-            .rollingNumber(text)
+        LiveNumber(text: text, color: color)
     }
 }
 
@@ -192,11 +188,7 @@ struct SectionCaption<Trailing: View>: View {
 
     var body: some View {
         HStack {
-            Text(text)
-                .font(.callout)
-                .monospacedDigit()
-                .foregroundStyle(SweepitColor.muted)
-                .rollingNumber(text)
+            LiveLine(text: text, size: .callout, color: SweepitColor.muted)
             Spacer()
             trailing
         }

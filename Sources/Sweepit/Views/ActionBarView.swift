@@ -18,16 +18,10 @@ struct ActionBarView: View {
             } else {
                 let selection = SelectionSummary(model: model)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(selection.title)
-                        .font(.headline)
-                        .rollingNumber(selection.title)
-                    Text(selection.detail)
-                        .font(.subheadline)
-                        .foregroundStyle(SweepitColor.muted)
+                    LiveLine(text: selection.title, size: .headline)
+                    LiveLine(text: selection.detail, size: .subheadline, color: SweepitColor.muted)
                         .minimumScaleFactor(0.96)
-                        .rollingNumber(selection.detail)
                 }
-                .monospacedDigit()
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(selection.help)

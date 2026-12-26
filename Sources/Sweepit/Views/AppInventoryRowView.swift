@@ -71,8 +71,10 @@ struct AppInventoryRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            RowValue(text: app.isSized ? ByteFormatting.string(from: app.totalBytes) : "Sizing…")
-                .foregroundStyle(app.isSized ? Color.primary : SweepitColor.muted)
+            RowValue(
+                text: app.isSized ? ByteFormatting.string(from: app.totalBytes) : "Sizing…",
+                color: app.isSized ? .primary : SweepitColor.muted
+            )
         }
         .padding(.leading, SweepitTokens.cardPadding)
         .padding(.trailing, uninstallBlock == nil ? 10 : SweepitTokens.cardPadding)
