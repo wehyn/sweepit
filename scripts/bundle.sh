@@ -44,7 +44,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Ad-hoc sign with a stable bundle identifier so macOS TCC / Full Disk Access accepts Sweepit.app.
-codesign --force --deep --sign - --identifier com.wehyn.sweepit "$APP_DIR"
+# Without a certificate the build is signed ad hoc. macOS then sees every rebuild as a new app and asks for its
+# permissions again. To keep them, choose a certificate once (see README). It is never committed.
+IDENTITY="$(git -C "$ROOT" config sweepit.signIdentity || echo -)"
+codesign --force --deep --timestamp=none --sign "$IDENTITY" --identifier com.wehyn.sweepit "$APP_DIR"
 
 echo "Built and signed $APP_DIR"
