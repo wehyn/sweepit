@@ -121,6 +121,14 @@ enum POSIXWalk {
         read: BulkRead = readBulk,
         _ body: (StatEntry) throws -> Void
     ) rethrows -> POSIXFailure? {
+        // Opening a folder that exists only in the cloud would download its listing and wait. With this off it fails.
+        // Never do this in `forEachStat` or for the process: the idle check ignores folders it can't list, so an
+        // active project would look idle and its build folders would be offered for cleaning.
+        let cloudFetch = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let oldPolicy = getiopolicy_np(cloudFetch, IOPOL_SCOPE_THREAD)
+        if oldPolicy >= 0 { setiopolicy_np(cloudFetch, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) }
+        defer { if oldPolicy >= 0 { setiopolicy_np(cloudFetch, IOPOL_SCOPE_THREAD, oldPolicy) } }
+
         let folder = open(dirPath, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
         guard folder >= 0 else { return POSIXFailure(code: errno) }
         defer { close(folder) }

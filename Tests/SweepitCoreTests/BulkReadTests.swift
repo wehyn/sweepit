@@ -204,6 +204,77 @@ struct BulkReadTests {
         }
     }
 
+    /// Whether this thread may download files and folders that exist only in the cloud.
+    private var cloudFetchPolicy: Int32 {
+        getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+    }
+
+    /// Runs `body` with a known policy, then puts the old one back, because other tests share the thread.
+    private func withCloudFetchPolicy(_ policy: Int32, _ body: () throws -> Void) throws {
+        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let old = cloudFetchPolicy
+        try #require(old >= 0)
+        defer { setiopolicy_np(type, IOPOL_SCOPE_THREAD, old) }
+        try #require(setiopolicy_np(type, IOPOL_SCOPE_THREAD, policy) == 0)
+        try body()
+    }
+
+    @Test(
+        "Bulk reads never download from the cloud, and leave the thread as it was",
+        arguments: [IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT, IOPOL_MATERIALIZE_DATALESS_FILES_ON]
+    )
+    func cloudFetchIsOffDuringBulkReads(before: Int32) throws {
+        let off = IOPOL_MATERIALIZE_DATALESS_FILES_OFF
+        try withTempDir { root in
+            try write(root + "/one")
+            try write(root + "/two")
+            try withCloudFetchPolicy(before) {
+                var inRead: [Int32] = []
+                var inBody: [Int32] = []
+                POSIXWalk.forEachStatInBulk(in: root, read: { folder, buffer in
+                    inRead.append(cloudFetchPolicy)
+                    return POSIXWalk.readBulk(folder, into: buffer)
+                }, { _ in
+                    inBody.append(cloudFetchPolicy)
+                    POSIXWalk.forEachStatInBulk(in: root) { _ in }
+                    // The nested read must not turn it back on for the rest of this one.
+                    inBody.append(cloudFetchPolicy)
+                })
+                #expect(!inRead.isEmpty && inRead.allSatisfy { $0 == off })
+                #expect(inBody == [off, off, off, off])
+                #expect(cloudFetchPolicy == before)
+
+                #expect(throws: CancellationError.self) {
+                    try POSIXWalk.forEachStatInBulk(in: root) { _ in throw CancellationError() }
+                }
+                #expect(cloudFetchPolicy == before)
+
+                #expect(POSIXWalk.forEachStatInBulk(in: root + "/missing") { _ in }?.code == ENOENT)
+                #expect(cloudFetchPolicy == before)
+
+                var inFallback: [String: Int32] = [:]
+                POSIXWalk.forEachStatInBulk(in: root, read: { _, _ in -1 }, { inFallback[$0.name] = cloudFetchPolicy })
+                #expect(inFallback == ["one": off, "two": off])
+                #expect(cloudFetchPolicy == before)
+            }
+        }
+    }
+
+    @Test("Reading one by one, as the idle check does, leaves cloud downloads alone")
+    func cloudFetchIsUnchangedOneByOne() throws {
+        try withTempDir { root in
+            try write(root + "/file")
+            for policy in [IOPOL_MATERIALIZE_DATALESS_FILES_DEFAULT, IOPOL_MATERIALIZE_DATALESS_FILES_ON] {
+                try withCloudFetchPolicy(policy) {
+                    var inBody: [Int32] = []
+                    POSIXWalk.forEachStat(in: root) { _ in inBody.append(cloudFetchPolicy) }
+                    #expect(inBody == [policy])
+                    #expect(cloudFetchPolicy == policy)
+                }
+            }
+        }
+    }
+
     @Test("Only the scans that show sizes read in bulk")
     func whoReadsInBulk() {
         #expect(ScanEngine().walker.readsInBulk)
