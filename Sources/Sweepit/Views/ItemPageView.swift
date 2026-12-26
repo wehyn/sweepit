@@ -198,7 +198,7 @@ struct ItemPageView: View {
                 Button(model.selectionState(for: item) == .all ? "Deselect All" : "Select All") {
                     model.toggleSelection(for: item)
                 }
-                .buttonStyle(.link)
+                .linkButton()
             }
         }
     }

@@ -6,6 +6,7 @@ import SwiftUI
 /// the apps behind it follow.
 struct MacStatusPageView: View {
     @Bindable var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         PanelPageScaffold(title: "Mac status", subtitle: model.isLiveSnapshotStale ? "Updating…" : "Right now") {
@@ -84,7 +85,7 @@ struct MacStatusPageView: View {
                 memoryLegend("Wired", bytes: memory.wiredBytes, color: SweepitColor.liveSecondary)
                     .help("Memory macOS needs to keep loaded")
                 memoryLegend("Compressed", bytes: memory.compressedBytes, color: SweepitColor.review)
-                memoryLegend("Free", bytes: memory.freeBytes, color: SweepitColor.kept)
+                memoryLegend("Free", bytes: memory.freeBytes, color: colorScheme == .light ? SweepitColor.track : SweepitColor.kept, edge: SweepitColor.trackEdge)
                 if memory.swapUsedBytes > 0 {
                     // Two GB of swap is where a Mac usually starts to feel short of memory.
                     memoryLegend("Swap", bytes: memory.swapUsedBytes, isWarning: memory.swapUsedBytes >= 2_147_483_648)
@@ -95,11 +96,13 @@ struct MacStatusPageView: View {
         .sweepitCard()
     }
 
-    private func memoryLegend(_ label: String, bytes: Int64, color: Color? = nil, isWarning: Bool = false) -> some View {
+    private func memoryLegend(_ label: String, bytes: Int64, color: Color? = nil, edge: Color = .clear, isWarning: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 if let color {
-                    Circle().fill(color).frame(width: 6, height: 6)
+                    Circle().fill(color)
+                        .overlay { Circle().strokeBorder(edge, lineWidth: 0.5) }
+                        .frame(width: 6, height: 6)
                 }
                 Text(label)
                     .font(.subheadline)
@@ -204,7 +207,7 @@ struct MacStatusPageView: View {
     }
 
     private func cpuTextColor(for percent: Double) -> Color {
-        if percent >= 90 { return SweepitColor.critical }
+        if percent >= 90 { return SweepitColor.criticalText }
         return percent >= 75 ? SweepitColor.warningText : .primary
     }
 

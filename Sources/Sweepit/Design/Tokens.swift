@@ -44,16 +44,32 @@ enum SweepitColor {
     /// Secondary text. The system's own secondary colour is too faint for small text on glass.
     static let muted = Color.primary.opacity(0.72)
     /// Warning text. System orange is too light to read as small text in light mode.
-    static let warningText = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? .systemOrange
-            : NSColor(srgbRed: 0.541, green: 0.278, blue: 0.00, alpha: 1)
-    })
+    static let warningText = adaptive(light: NSColor(srgbRed: 0.5, green: 0.25, blue: 0, alpha: 1), dark: .systemOrange)
+    static let criticalText = adaptive(light: NSColor(srgbRed: 0.769, green: 0, blue: 0.102, alpha: 1), dark: .systemRed)
+
+    /// Light mode only: a pale wash over the window's glass, so text stays readable on any wallpaper.
+    /// The glass still shows through. Dark glass needs none.
+    static let panelSurface = adaptive(light: NSColor(white: 0.94, alpha: 0.75), dark: .clear)
+    static let card = adaptive(light: NSColor(white: 1, alpha: 0.8), dark: .quaternarySystemFill)
+    static let cardEdge = adaptive(light: NSColor(white: 0, alpha: 0.08), dark: .clear)
+    static let cardEdgeIncreasedContrast = adaptive(light: NSColor(white: 0, alpha: 0.5), dark: .clear)
+    /// Link buttons in light mode, where the system's link blue is too light on the panel.
+    static let link = Color(nsColor: darkBlue)
+    static let accentText = adaptive(light: darkBlue, dark: .controlAccentColor)
+    private static let darkBlue = NSColor(srgbRed: 0, green: 0.29, blue: 0.72, alpha: 1)
+
+    private static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
 
     static let kept = Color.primary.opacity(0.32)
     static let keptSecondary = Color.primary.opacity(0.17)
-    static let track = Color(nsColor: .tertiarySystemFill)
-    static let rowHover = Color(nsColor: .quaternarySystemFill)
+    static let track = adaptive(light: NSColor(white: 0, alpha: 0.09), dark: .tertiarySystemFill)
+    /// Around small shapes in the track colour, which is too faint to see on its own in light mode.
+    static let trackEdge = adaptive(light: NSColor(white: 0, alpha: 0.45), dark: .clear)
+    static let rowHover = adaptive(light: NSColor(white: 0, alpha: 0.06), dark: .quaternarySystemFill)
 }
 
 extension RiskTier {
@@ -84,11 +100,59 @@ extension RiskTier {
 }
 
 extension View {
-    /// Content card. It is a plain system fill: glass is only for the controls floating above.
+    /// Content card. It is a plain fill: glass is only for the controls floating above.
     func sweepitCard(padding: CGFloat = SweepitTokens.cardPadding) -> some View {
-        self
-            .padding(padding)
-            .background(Color(nsColor: .quaternarySystemFill))
-            .clipShape(RoundedRectangle(cornerRadius: SweepitTokens.cardRadius, style: .continuous))
+        self.padding(padding).modifier(CardBackground())
+    }
+
+    func linkButton() -> some View {
+        buttonStyle(PanelLinkStyle())
+    }
+}
+
+extension EnvironmentValues {
+    /// Sheets are opaque white in light mode, where a white card would not show.
+    @Entry var isOnSheet = false
+}
+
+/// The system's link button, darker in light mode. A colour of our own also covers up the disabled look,
+/// so disabled links keep the system's.
+private struct PanelLinkStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LinkLabel(configuration: configuration)
+    }
+
+    private struct LinkLabel: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorScheme) private var colorScheme
+
+        var body: some View {
+            let button = Button(configuration).buttonStyle(.link)
+            if isEnabled && colorScheme == .light {
+                button.foregroundStyle(SweepitColor.link)
+            } else {
+                button
+            }
+        }
+    }
+}
+
+private struct CardBackground: ViewModifier {
+    @Environment(\.isOnSheet) private var isOnSheet
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SweepitTokens.cardRadius, style: .continuous)
+        content
+            .background(isOnSheet ? Color(nsColor: .quaternarySystemFill) : SweepitColor.card)
+            .clipShape(shape)
+            .overlay {
+                if !isOnSheet {
+                    shape
+                        .strokeBorder(contrast == .increased ? SweepitColor.cardEdgeIncreasedContrast : SweepitColor.cardEdge, lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }

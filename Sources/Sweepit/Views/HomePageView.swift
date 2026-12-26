@@ -328,7 +328,9 @@ private struct StorageHeroView: View {
         HStack(spacing: 0) {
             ForEach(segments) { segment in
                 HStack(spacing: 5) {
-                    Circle().fill(segment.color).frame(width: 8, height: 8)
+                    Circle().fill(segment.color)
+                        .overlay { if segment.title == "Free" { Circle().strokeBorder(SweepitColor.trackEdge, lineWidth: 0.5) } }
+                        .frame(width: 8, height: 8)
                     Text(segment.title).foregroundStyle(SweepitColor.muted)
                     Text(ByteFormatting.compactMenuBar(from: segment.bytes))
                         .fontWeight(.medium)
@@ -355,7 +357,7 @@ private struct CleanResultNotice: View {
         NoticeCard(systemImage: symbol, color: color, title: title, message: message) {
             HStack(spacing: 8) {
                 Button("View log", action: onViewLog)
-                    .buttonStyle(.link)
+                    .linkButton()
                     .fixedSize()
                 NoticeDismissButton(help: "Dismiss result", action: onDismiss)
             }

@@ -28,7 +28,7 @@ struct ActivityPageView: View {
                         .disabled(isConfirmingClear)
                     }
                 }
-                .buttonStyle(.link)
+                .linkButton()
                 .fixedSize()
             }
 

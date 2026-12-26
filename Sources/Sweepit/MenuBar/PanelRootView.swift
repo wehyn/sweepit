@@ -34,13 +34,16 @@ struct PanelRootView: View {
                 onCancel: { model.discardCleanPlan() },
                 onConfirm: { model.executeClean(plan) }
             )
+            .environment(\.isOnSheet, true)
         }
         .sheet(item: pendingAppAction) { pending in
             AppActionConfirmation(model: model, pending: pending)
                 .interactiveDismissDisabled(model.isCleaning)
+                .environment(\.isOnSheet, true)
         }
         .frame(width: SweepitTokens.panelWidth, height: SweepitTokens.panelHeight)
         .background(keyboardShortcuts)
+        .background(SweepitColor.panelSurface, ignoresSafeAreaEdges: .all)
         .followsSystemAppearance()
         .onAppear {
             model.setPanelVisible(true)

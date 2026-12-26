@@ -144,7 +144,7 @@ struct AppsExploreView: View {
         ) {
             HStack(spacing: 8) {
                 Button("View log") { model.openOperationLog() }
-                    .buttonStyle(.link)
+                    .linkButton()
                     .fixedSize()
                 Button {
                     withAnimation(animation) { model.dismissAppActionResult() }

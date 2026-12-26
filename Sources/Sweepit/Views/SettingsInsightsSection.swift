@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings for the low-space alert, project folders and stored history.
 struct SettingsInsightsSection: View {
     let model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var isConfirmingForget = false
 
@@ -55,7 +56,7 @@ struct SettingsInsightsSection: View {
             } label: {
                 SettingsLabel(
                     title: model.insights.defaultProjectRoots?.isEmpty == true && added.isEmpty ? "No project folders found" : "Project folders",
-                    subtitle: model.insights.projectFolderMessage ?? "Sweepit looks here for old build folders.",
+                    subtitle: model.insights.projectFolderMessage ?? "Sweepit looks here for build folders in projects you haven't touched for 14 days. Your code is never removed.",
                     isWarning: model.insights.projectFolderMessage != nil
                 )
             }
@@ -72,7 +73,11 @@ struct SettingsInsightsSection: View {
                 .buttonStyle(.borderless)
                 .help("Stop scanning this folder")
             } else {
-                Text("Built in")
+                if colorScheme == .light {
+                    Text("Built in").foregroundStyle(SweepitColor.muted)
+                } else {
+                    Text("Built in")
+                }
             }
         } label: {
             Label(abbreviated(path), systemImage: "folder")

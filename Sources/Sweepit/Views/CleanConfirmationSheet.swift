@@ -253,7 +253,7 @@ struct CleanConfirmationSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(copied ? "Copied" : "Copy Plan") { copyPlanToPasteboard() }
-                .buttonStyle(.link)
+                .linkButton()
                 .fixedSize()
                 .help("Copy the full list of paths")
         }

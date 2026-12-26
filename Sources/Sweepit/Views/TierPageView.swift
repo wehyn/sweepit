@@ -68,7 +68,7 @@ struct TierPageView: View {
             Button(model.isAllSelected(in: tier) ? "Deselect All" : "Select All") {
                 model.toggleAll(in: tier)
             }
-            .buttonStyle(.link)
+            .linkButton()
             .disabled(!model.canToggleAll(in: tier))
             .help(items.contains(where: \.isSelectedOnlyByHand) ? "Select All leaves the Trash for you to tick" : "")
         }
