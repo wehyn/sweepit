@@ -523,4 +523,20 @@ struct DiskReclaimIndexTests {
         let other = DiskTreeNode(id: "other::/fixture", name: "Other", path: "/fixture", bytes: 1, itemCount: 1, kind: .otherGroup)
         #expect(DiskReclaimIndex(snapshot: snapshot).match(for: other) == nil)
     }
+
+    @Test("Refreshing a folder drops earlier scans inside it and keeps everything else")
+    func replaceFolder() {
+        func node(_ path: String, bytes: Int64) -> DiskTreeNode {
+            DiskTreeNode(name: path, path: path, bytes: bytes, itemCount: 1, kind: .directory)
+        }
+        let paths = ["/L", "/L/X", "/L/X/a", "/L/X/a/b", "/L/X2", "/L/Y"]
+        var scans = Dictionary(uniqueKeysWithValues: paths.map { ($0, node($0, bytes: 1)) })
+
+        scans.replaceFolder(at: "/L/X", with: node("/L/X", bytes: 2))
+        #expect(Set(scans.keys) == ["/L", "/L/X", "/L/X2", "/L/Y"])
+        #expect(scans["/L/X"]?.bytes == 2)
+
+        scans.replaceFolder(at: "/", with: node("/", bytes: 3))
+        #expect(Set(scans.keys) == ["/"])
+    }
 }
