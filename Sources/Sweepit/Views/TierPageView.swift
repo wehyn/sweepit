@@ -123,9 +123,16 @@ extension AppModel {
         let bundleIDs = runningBundleIDsProvider
         let appNames = runningAppNamesProvider
 
-        let conflicts = await Task.detached(priority: .userInitiated) {
-            detector.detectConflicts(for: items, runningBundleIDs: bundleIDs(), runningAppNames: appNames())
-        }.value
+        // Not a detached task: a scan can keep every thread those share busy, and the notes would wait for it.
+        let conflicts = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: detector.detectConflicts(
+                    for: items,
+                    runningBundleIDs: bundleIDs(),
+                    runningAppNames: appNames()
+                ))
+            }
+        }
         return Task.isCancelled ? nil : conflicts
     }
 
