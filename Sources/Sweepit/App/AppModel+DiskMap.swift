@@ -211,7 +211,8 @@ extension AppModel {
         diskMapDrillTask = Task { [weak self] in
             let root: DiskTreeNode?
             if let pending {
-                root = await pending.value
+                // Otherwise it goes on after a cancel and can overwrite a newer result.
+                root = await withTaskCancellationHandler { await pending.value } onCancel: { pending.cancel() }
             } else {
                 root = try? await scanner.scan(rootPath: path).root
             }
