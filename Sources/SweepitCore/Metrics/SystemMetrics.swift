@@ -168,6 +168,16 @@ public struct DiskIOMetrics: Equatable, Sendable {
     }
 }
 
+/// Where the Mac's power comes from right now.
+public enum PowerSource: Equatable, Sendable {
+    case adapter
+    /// The adapter runs the Mac and fills the battery.
+    case adapterCharging
+    /// The adapter can't keep up, so the battery helps.
+    case adapterAndBattery
+    case battery
+}
+
 /// Internal battery telemetry, omitted (`nil`) on desktop Macs without a battery.
 public struct BatteryMetrics: Equatable, Sendable {
     public let chargePercent: Int
@@ -175,13 +185,19 @@ public struct BatteryMetrics: Equatable, Sendable {
     public let isPluggedIn: Bool
     public let timeRemainingMinutes: Int?
     public let powerWatts: Double?
+    /// What the battery is giving, once it lasts; see `steadyDrain`. `nil` when unknown.
+    public let drainWatts: Double?
+    /// The most the connected adapter can deliver.
+    public let adapterWatts: Int?
 
     public init(
         chargePercent: Int,
         isCharging: Bool,
         isPluggedIn: Bool,
         timeRemainingMinutes: Int?,
-        powerWatts: Double?
+        powerWatts: Double?,
+        drainWatts: Double? = nil,
+        adapterWatts: Int? = nil
     ) {
         self.chargePercent = min(100, max(0, chargePercent))
         self.isCharging = isCharging
@@ -196,6 +212,25 @@ public struct BatteryMetrics: Equatable, Sendable {
         } else {
             self.powerWatts = nil
         }
+        self.drainWatts = drainWatts
+        self.adapterWatts = adapterWatts.flatMap { isPluggedIn && $0 > 0 ? $0 : nil }
+    }
+
+    /// One watt empties a laptop battery by only 1 or 2% an hour. Less than that is measurement noise or upkeep,
+    /// while a Mac that needs more than its adapter gives takes several watts.
+    static let drainThresholdWatts = 1.0
+
+    public var powerSource: PowerSource {
+        guard isPluggedIn else { return .battery }
+        if let drainWatts, drainWatts >= Self.drainThresholdWatts { return .adapterAndBattery }
+        return isCharging ? .adapterCharging : .adapter
+    }
+
+    /// The lower of the drain right now and the average drain, from signed watts (negative while draining).
+    /// A short peak barely moves the average, and the average still shows a drain just after plugging in,
+    /// so only both together mean that the battery is really being used.
+    static func steadyDrain(nowWatts: Double?, averageWatts: Double?) -> Double? {
+        [nowWatts, averageWatts].compactMap { $0 }.max().map { max(0, -$0) }
     }
 }
 

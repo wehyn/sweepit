@@ -272,6 +272,77 @@ struct ProcessAndHistoryTests {
     }
 }
 
+@Suite("Power source")
+struct PowerSourceTests {
+    /// Reads a made-up battery at 12.5 V, so 80 mA is 1 W.
+    private func battery(
+        state: String = "AC Power", charging: Bool = false, now: NSNumber? = nil, average: NSNumber? = nil, adapter: Int? = nil
+    ) -> BatteryMetrics? {
+        var details: [String: Any] = ["Voltage": 12_500]
+        details["InstantAmperage"] = now
+        details["Amperage"] = average
+        details["AdapterDetails"] = adapter.map { ["Watts": $0] }
+        return NativeMetricReaders.battery(from: [[
+            "Type": "InternalBattery", "Current Capacity": 80, "Max Capacity": 100,
+            "Power Source State": state, "Is Charging": charging
+        ]], details: { details })
+    }
+
+    @Test("Tells the adapter, charging, both and the battery apart")
+    func states() {
+        #expect(battery(now: 0, average: 0)?.powerSource == .adapter)
+        #expect(battery(charging: true, now: 2_000, average: 2_000)?.powerSource == .adapterCharging)
+        #expect(battery(now: -800, average: -800)?.powerSource == .adapterAndBattery)
+        #expect(battery(charging: true, now: -800, average: -800)?.powerSource == .adapterAndBattery)
+        #expect(battery(state: "Battery Power", now: -800, average: -800)?.powerSource == .battery)
+    }
+
+    @Test("Reads a negative current that arrives as a large unsigned number")
+    func unsignedCurrent() {
+        let raw = NSNumber(value: UInt64(bitPattern: -800))
+        let draining = battery(now: raw, average: raw)
+        #expect(draining?.powerSource == .adapterAndBattery)
+        #expect(draining?.drainWatts == 10)
+        #expect(draining?.powerWatts == 10)
+        #expect(battery(now: 800, average: 800)?.drainWatts == 0)
+    }
+
+    @Test("Without a usable current, only says what the power source state says")
+    func unknownCurrent() {
+        #expect(battery()?.powerSource == .adapter)
+        #expect(battery(charging: true)?.powerSource == .adapterCharging)
+        #expect(battery(state: "Battery Power")?.powerSource == .battery)
+        // A negative number cut to 32 bits would be thousands of watts.
+        #expect(battery(now: NSNumber(value: UInt32(bitPattern: -800)))?.powerSource == .adapter)
+        // One of the two is enough.
+        #expect(battery(now: -800)?.powerSource == .adapterAndBattery)
+        #expect(battery(average: -800)?.powerSource == .adapterAndBattery)
+    }
+
+    @Test("Ignores a drain under one watt, a short peak and an average from before plugging in")
+    func threshold() {
+        #expect(battery(now: -79, average: -79)?.powerSource == .adapter)
+        #expect(battery(now: -80, average: -80)?.powerSource == .adapterAndBattery)
+        #expect(battery(now: -2_000, average: -40)?.powerSource == .adapter)
+        #expect(battery(now: 0, average: -2_000)?.powerSource == .adapter)
+    }
+
+    @Test("Gives the adapter's wattage only while it is connected")
+    func adapterWatts() {
+        #expect(battery(adapter: 30)?.adapterWatts == 30)
+        #expect(battery(adapter: 0)?.adapterWatts == nil)
+        #expect(battery()?.adapterWatts == nil)
+        #expect(battery(state: "Battery Power", adapter: 30)?.adapterWatts == nil)
+    }
+
+    @Test("A desktop Mac has no battery, even with a UPS")
+    func desktop() {
+        #expect(NativeMetricReaders.battery(from: [], details: { nil }) == nil)
+        let ups: [String: Any] = ["Type": "UPS", "Current Capacity": 80, "Max Capacity": 100]
+        #expect(NativeMetricReaders.battery(from: [ups], details: { nil }) == nil)
+    }
+}
+
 @Suite("SystemMetricsSampler & MetricsMonitor (Live Host Smoke)")
 struct SystemMetricsSamplerSmokeTests {
     @Test("Produces sane non-negative telemetry across repeated live samples")
