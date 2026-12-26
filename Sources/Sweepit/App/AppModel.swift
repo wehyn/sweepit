@@ -71,10 +71,6 @@ final class AppModel {
     /// Total CPU load for the menu bar, also read while the panel is closed.
     private(set) var liveCPUPercent: Double?
     var cpuHistory: [Double] = []
-    var networkDownHistory: [Double] = []
-    var networkUpHistory: [Double] = []
-    var diskReadHistory: [Double] = []
-    var diskWriteHistory: [Double] = []
     private(set) var isPanelVisible = false
 
     // Disk Map (Milestone 5). Read-only: it only inspects, reveals, or edits the Clean selection.
@@ -405,22 +401,17 @@ final class AppModel {
 
     private func ingestLiveSnapshot(_ snapshot: SystemMetricsSnapshot) {
         if isLiveSnapshotStale {
-            // All charts start again together, so none joins readings from before and after a gap.
+            // The chart starts again, so it doesn't join readings from before and after a gap.
             isLiveSnapshotStale = false
             cpuHistory = []
-            networkDownHistory = []
-            networkUpHistory = []
-            diskReadHistory = []
-            diskWriteHistory = []
         }
         liveSnapshot = snapshot
         liveCPUPercent = snapshot.cpu.totalPercent
-        let cap = Self.maxMetricsHistoryCount
-        cpuHistory = MetricsMath.appendRolling(snapshot.cpu.totalPercent, to: cpuHistory, maxCount: cap)
-        networkDownHistory = MetricsMath.appendRolling(snapshot.network.downloadBytesPerSec, to: networkDownHistory, maxCount: cap)
-        networkUpHistory = MetricsMath.appendRolling(snapshot.network.uploadBytesPerSec, to: networkUpHistory, maxCount: cap)
-        diskReadHistory = MetricsMath.appendRolling(snapshot.diskIO.readBytesPerSec, to: diskReadHistory, maxCount: cap)
-        diskWriteHistory = MetricsMath.appendRolling(snapshot.diskIO.writeBytesPerSec, to: diskWriteHistory, maxCount: cap)
+        cpuHistory = MetricsMath.appendRolling(
+            snapshot.cpu.totalPercent,
+            to: cpuHistory,
+            maxCount: Self.maxMetricsHistoryCount
+        )
     }
 
     func startScanIfNeeded() {
@@ -432,8 +423,8 @@ final class AppModel {
     /// Updates the disk and permission status and starts a new scan. While a clean runs only the status
     /// is updated: every clean ends with a scan of its own.
     func refreshStatus() {
-        volume = VolumeSummary.current() ?? volume
-        checkLowSpaceAlert()
+        // Not part of the scan task: a cancelled scan must not skip the low-space alert.
+        Task { await refreshVolume() }
         refreshFDAStatus()
         launchAtLoginState = loginController.currentState()
 
