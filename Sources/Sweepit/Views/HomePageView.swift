@@ -42,6 +42,8 @@ struct HomePageView: View {
                             .foregroundStyle(SweepitColor.muted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, SweepitTokens.headingInset)
+                            // A footer of the rows above.
+                            .padding(.top, SweepitTokens.relatedGap - SweepitTokens.stackGap)
                     }
                 } else {
                     emptyOrScanningCard
@@ -180,7 +182,7 @@ struct HomePageView: View {
     // MARK: - Tiles
 
     private var tiles: some View {
-        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+        Grid(horizontalSpacing: SweepitTokens.cardGap, verticalSpacing: SweepitTokens.cardGap) {
             GridRow {
                 tile("Applications", subtitle: applicationsSubtitle, symbol: "square.grid.2x2", color: SweepitColor.applications, page: .applications)
                 tile("Disk map", subtitle: "What uses space", symbol: "folder", color: SweepitColor.diskMap, page: .diskMap)
@@ -263,7 +265,7 @@ private struct StorageHeroView: View {
             }
             if model.volume.totalBytes > 0 {
                 bar.padding(.top, 12)
-                legend.padding(.top, 10)
+                legend.padding(.top, 12)
             }
         }
         .padding(.horizontal, SweepitTokens.headingInset)
@@ -410,6 +412,8 @@ struct NoticeDismissButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // The cross, not its larger click area, lines up with the card's content edge.
+        .padding(.trailing, -7)
         .help(help)
         .accessibilityLabel(help)
     }

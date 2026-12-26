@@ -8,6 +8,7 @@ struct MetricCounterReaders: Sendable {
     var cpuTicks: @Sendable () -> CPUTicks? = { NativeMetricReaders.readCPUTicks() }
     var networkBytes: @Sendable () -> (bytesIn: UInt64, bytesOut: UInt64) = { NativeMetricReaders.readNetworkBytes() }
     var diskIOBytes: @Sendable () -> (read: UInt64, write: UInt64) = { NativeMetricReaders.readDiskIOBytes() }
+    var chipTemperature: @Sendable () -> Double? = { ChipThermometer.shared.hottest() }
 }
 
 /// Stateful native macOS system metrics sampler backed by Mach, Darwin, IOKit, and libproc APIs.
@@ -162,7 +163,8 @@ public final class SystemMetricsSampler: Sendable {
             network: network,
             diskIO: diskIO,
             battery: battery,
-            thermal: thermal
+            thermal: thermal,
+            chipTemperature: readers.chipTemperature()
         )
     }
 }

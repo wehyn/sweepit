@@ -525,3 +525,40 @@ struct MetricsMonitorSwitchingTests {
         #expect(!snapshot.isRecent(now: snapshot.timestamp.addingTimeInterval(60)))
     }
 }
+
+@Suite("ChipThermometer")
+struct ChipThermometerTests {
+    @Test("Takes the hottest believable reading")
+    func hottestReading() {
+        #expect(ChipThermometer.hottest(of: [-21.9, 55.4, 58.4, 0, 500, .nan]) == 58.4)
+        #expect(ChipThermometer.hottest(of: [-21.9, 0]) == nil)
+        #expect(ChipThermometer.hottest(of: []) == nil)
+    }
+
+    @Test("Uses only the sensors inside the chip")
+    func sensorNames() {
+        #expect(ChipThermometer.isChipSensor("PMU tdie3"))
+        #expect(ChipThermometer.isChipSensor("PMU2 tdie10"))
+        for other in ["gas gauge battery", "NAND CH0 temp", "PMU tdev1", "PMU tcal"] {
+            #expect(!ChipThermometer.isChipSensor(other))
+        }
+    }
+
+    @Test("A snapshot carries the reading, or none")
+    func snapshotReading() {
+        for reading in [61.5, nil] {
+            let sampler = SystemMetricsSampler(readers: MetricCounterReaders(chipTemperature: { reading }))
+            #expect(sampler.sample().chipTemperature == reading)
+        }
+    }
+
+    @Test("Real sensors, where this Mac has them, give a believable value")
+    func liveReading() {
+        guard ChipThermometer.shared.hottest() != nil else { return }
+        let clock = ContinuousClock()
+        var reading: Double?
+        let time = clock.measure { reading = ChipThermometer.shared.hottest() }
+        print("chip \(reading ?? -1) °C in \(time)")
+        #expect(reading.map { (5..<130).contains($0) } ?? false)
+    }
+}

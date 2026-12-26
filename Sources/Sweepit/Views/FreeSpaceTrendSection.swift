@@ -9,7 +9,7 @@ struct FreeSpaceTrendSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 TileIcon(systemImage: summaryIcon, color: SweepitColor.activity)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(trend.summary)
                         .font(.body.weight(.medium))
                         .monospacedDigit()

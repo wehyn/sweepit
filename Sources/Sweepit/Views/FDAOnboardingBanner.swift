@@ -13,9 +13,9 @@ struct FDAOnboardingBanner: View {
         HStack(alignment: .top, spacing: 12) {
             TileIcon(systemImage: "lock", color: SweepitColor.review)
 
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Sweepit can't see everything")
                             .font(.headline)
                         Text(instructions)
@@ -27,7 +27,7 @@ struct FDAOnboardingBanner: View {
                     NoticeDismissButton(help: "Dismiss for now", action: onDismiss)
                 }
 
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     Button("Open Settings", action: onOpenSettings)
                     if isBundledApp {
                         Button("Reveal app", action: onRevealApp)
@@ -39,7 +39,7 @@ struct FDAOnboardingBanner: View {
             }
         }
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
         .background(SweepitColor.review.opacity(0.15))
         .sweepitCard(padding: 0)
     }

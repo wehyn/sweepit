@@ -9,13 +9,21 @@ enum SweepitTokens {
     /// Same as the sections of a grouped form, which the settings page uses.
     static let cardRadius: CGFloat = 12
     /// Distance from the panel edge to cards, toolbar buttons and the Clean bar.
-    static let outerPadding: CGFloat = 14
-    /// Headings sit slightly inside the card edge.
-    static let headingInset: CGFloat = 6
-    static let cardPadding: CGFloat = 14
-    static let stackGap: CGFloat = 16
+    static let outerPadding: CGFloat = 16
+    static let cardPadding: CGFloat = 16
+    /// Headings line up with the content of the cards, so a page has one text edge on each side.
+    static let headingInset: CGFloat = cardPadding
+    /// Between groups. Things that belong together, such as a caption and its card, are `relatedGap` apart.
+    static let stackGap: CGFloat = 20
+    static let relatedGap: CGFloat = 8
+    /// Between cards of one group.
+    static let cardGap: CGFloat = 12
+    static let iconSize: CGFloat = 28
+    static let iconGap: CGFloat = 12
+    /// Where text starts in a row with an icon.
+    static let rowTextInset: CGFloat = cardPadding + iconSize + iconGap
     static let rowMinHeight: CGFloat = 56
-    static let toolbarHeight: CGFloat = 60
+    static let toolbarHeight: CGFloat = 52
     static let actionBarHeight: CGFloat = 60
 }
 

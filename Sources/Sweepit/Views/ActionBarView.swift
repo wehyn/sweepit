@@ -7,7 +7,7 @@ struct ActionBarView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             if model.isCleaning {
                 CleaningProgressView(progress: model.cleanProgress, isStopping: model.isStoppingClean)
                 Button(model.isStoppingClean ? "Stopping…" : "Stop") { model.stopCleaning() }
@@ -17,7 +17,7 @@ struct ActionBarView: View {
                     .help("Stops after the current item. Items already cleaned stay cleaned.")
             } else {
                 let selection = SelectionSummary(model: model)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(selection.title)
                         .font(.headline)
                         .rollingNumber(selection.title)
@@ -39,8 +39,8 @@ struct ActionBarView: View {
                     .disabled(selection.isEmpty)
             }
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 14)
+        .padding(.leading, 24)
+        .padding(.trailing, 16)
         .smoothly(model.isCleaning)
         .frame(height: SweepitTokens.actionBarHeight)
         .barGlass(in: Capsule())
@@ -111,7 +111,7 @@ private struct CleaningProgressView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.headline)

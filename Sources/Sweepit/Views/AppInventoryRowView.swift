@@ -56,7 +56,7 @@ struct AppInventoryRowView: View {
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(app.displayName)
                         .font(.body.weight(.medium))
@@ -76,7 +76,7 @@ struct AppInventoryRowView: View {
         }
         .padding(.leading, SweepitTokens.cardPadding)
         .padding(.trailing, uninstallBlock == nil ? 10 : SweepitTokens.cardPadding)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .frame(minHeight: SweepitTokens.rowMinHeight)
         .contentShape(Rectangle())
     }
@@ -139,7 +139,7 @@ struct AppInventoryRowView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Lines up with the app name above.
-        .padding(.leading, 54)
+        .padding(.leading, SweepitTokens.rowTextInset)
         .padding(.trailing, SweepitTokens.cardPadding)
         .padding(.top, 4)
         .padding(.bottom, 14)
@@ -242,7 +242,7 @@ private struct AppFolderLine: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(folder.location.title)
                     .font(.callout)
                 Text(Self.abbreviated(folder.path))

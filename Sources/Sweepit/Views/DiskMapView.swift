@@ -12,7 +12,7 @@ struct DiskMapView: View {
     private static let applicationsPath = "/Applications"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: SweepitTokens.cardGap) {
             heading
             navigationBar
             treemapCard

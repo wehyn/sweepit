@@ -99,7 +99,7 @@ struct ItemPageView: View {
             }
         }
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 
     private func whatHappensRow(for item: ScanItem) -> some View {
@@ -123,7 +123,7 @@ struct ItemPageView: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 
     private func rowTitle(_ text: String) -> some View {
