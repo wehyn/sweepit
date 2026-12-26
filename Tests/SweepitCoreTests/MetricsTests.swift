@@ -276,55 +276,100 @@ struct ProcessAndHistoryTests {
 struct PowerSourceTests {
     /// Reads a made-up battery at 12.5 V, so 80 mA is 1 W.
     private func battery(
-        state: String = "AC Power", charging: Bool = false, now: NSNumber? = nil, average: NSNumber? = nil, adapter: Int? = nil
+        state: String = "AC Power", charging: Bool = false, now: NSNumber? = nil, average: NSNumber? = nil,
+        adapter: Int? = nil, update: Int? = nil
     ) -> BatteryMetrics? {
         var details: [String: Any] = ["Voltage": 12_500]
         details["InstantAmperage"] = now
         details["Amperage"] = average
         details["AdapterDetails"] = adapter.map { ["Watts": $0] }
+        details["UpdateTime"] = update
         return NativeMetricReaders.battery(from: [[
             "Type": "InternalBattery", "Current Capacity": 80, "Max Capacity": 100,
             "Power Source State": state, "Is Charging": charging
         ]], details: { details })
     }
 
-    @Test("Tells the adapter, charging, both and the battery apart")
-    func states() {
-        #expect(battery(now: 0, average: 0)?.powerSource == .adapter)
-        #expect(battery(charging: true, now: 2_000, average: 2_000)?.powerSource == .adapterCharging)
-        #expect(battery(now: -800, average: -800)?.powerSource == .adapterAndBattery)
-        #expect(battery(charging: true, now: -800, average: -800)?.powerSource == .adapterAndBattery)
-        #expect(battery(state: "Battery Power", now: -800, average: -800)?.powerSource == .battery)
+    /// The power source after each poll, as one sampler (one opening of the page) reports it.
+    private func sources(_ polls: [BatteryMetrics?]) -> [PowerSource?] {
+        let remaining = Mutex(polls)
+        let sampler = SystemMetricsSampler(readers: MetricCounterReaders(
+            battery: { remaining.withLock { $0.removeFirst() } }, chipTemperature: { nil }
+        ))
+        return polls.map { _ in sampler.sample().battery?.powerSource }
     }
 
-    @Test("Reads a negative current that arrives as a large unsigned number")
-    func unsignedCurrent() {
-        let raw = NSNumber(value: UInt64(bitPattern: -800))
-        let draining = battery(now: raw, average: raw)
-        #expect(draining?.powerSource == .adapterAndBattery)
+    @Test("Tells the adapter, charging and the battery apart, also when the current is unknown")
+    func states() {
+        for current: NSNumber? in [nil, 0] {
+            #expect(sources([battery(now: current, update: 0)]) == [.adapter])
+            #expect(sources([battery(charging: true, now: current, update: 0)]) == [.adapterCharging])
+            #expect(sources([battery(state: "Battery Power", now: current, update: 0)]) == [.battery])
+        }
+    }
+
+    @Test("Two battery updates in a row with a drain mean that both are used, until one shows none")
+    func steadyDrain() {
+        #expect(sources([
+            battery(now: -800, update: 0), battery(now: -800, update: 60), battery(now: -800, update: 60),
+            battery(charging: true, now: -800, update: 120), battery(now: 0, update: 180), battery(now: -800, update: 240)
+        ]) == [.adapter, .adapterAndBattery, .adapterAndBattery, .adapterAndBattery, .adapter, .adapter])
+    }
+
+    @Test("One update with a drain never counts, however often it is polled")
+    func briefDrain() {
+        let brief = battery(now: -151, average: -151, update: 60)
+        let polls = [battery(now: 0, average: 0, update: 0)] + Array(repeating: brief, count: 40)
+            + [battery(now: 0, average: 0, update: 120)]
+        #expect(sources(polls).allSatisfy { $0 == .adapter })
+    }
+
+    @Test("A drain from before plugging in doesn't count")
+    func replugging() {
+        #expect(sources([
+            battery(now: -800, update: 0), battery(now: -800, update: 60),
+            battery(state: "Battery Power", now: -800, update: 60), battery(state: "Battery Power", now: -800, update: 120),
+            // Plugged in again, first with the old reading still there.
+            battery(now: -800, update: 120), battery(now: -800, update: 180), battery(now: -800, update: 240)
+        ]) == [.adapter, .adapterAndBattery, .battery, .battery, .adapter, .adapter, .adapterAndBattery])
+    }
+
+    @Test("Updates without a time, far apart or going back in time are not in a row")
+    func notInARow() {
+        #expect(sources([battery(now: -800), battery(now: -800)]) == [.adapter, .adapter])
+        #expect(sources([battery(now: -800, update: 0), battery(now: -800), battery(now: -800, update: 60)]).allSatisfy { $0 == .adapter })
+        #expect(sources([battery(now: -800, update: 0), battery(now: -800, update: 180)]).last == .adapterAndBattery)
+        #expect(sources([battery(now: -800, update: 0), battery(now: -800, update: 181)]).last == .adapter)
+        #expect(sources([battery(now: -800, update: 60), battery(now: -800, update: 0)]).last == .adapter)
+    }
+
+    @Test("Opening the page again starts over")
+    func reopening() {
+        let updates = Mutex(0)
+        let sampler = SystemMetricsSampler(readers: MetricCounterReaders(battery: {
+            battery(now: -800, update: updates.withLock { $0 += 60; return $0 })
+        }, chipTemperature: { nil }))
+        _ = sampler.sample()
+        #expect(sampler.sample().battery?.powerSource == .adapterAndBattery)
+        #expect(sampler.isolatedCopy().sample().battery?.powerSource == .adapter)
+    }
+
+    @Test("Ignores a drain under one watt")
+    func threshold() {
+        #expect(sources([battery(now: -79, update: 0), battery(now: -79, update: 60)]).last == .adapter)
+        #expect(sources([battery(now: -80, update: 0), battery(now: -80, update: 60)]).last == .adapterAndBattery)
+    }
+
+    @Test("Reads the sign of the current, also when it arrives as a large unsigned number")
+    func signedCurrent() {
+        let draining = battery(now: NSNumber(value: UInt64(bitPattern: -800)))
         #expect(draining?.drainWatts == 10)
         #expect(draining?.powerWatts == 10)
-        #expect(battery(now: 800, average: 800)?.drainWatts == 0)
-    }
-
-    @Test("Without a usable current, only says what the power source state says")
-    func unknownCurrent() {
-        #expect(battery()?.powerSource == .adapter)
-        #expect(battery(charging: true)?.powerSource == .adapterCharging)
-        #expect(battery(state: "Battery Power")?.powerSource == .battery)
+        #expect(battery(average: -800)?.drainWatts == 10)
+        #expect(battery(now: 800)?.drainWatts == 0)
+        #expect(battery()?.drainWatts == nil)
         // A negative number cut to 32 bits would be thousands of watts.
-        #expect(battery(now: NSNumber(value: UInt32(bitPattern: -800)))?.powerSource == .adapter)
-        // One of the two is enough.
-        #expect(battery(now: -800)?.powerSource == .adapterAndBattery)
-        #expect(battery(average: -800)?.powerSource == .adapterAndBattery)
-    }
-
-    @Test("Ignores a drain under one watt, a short peak and an average from before plugging in")
-    func threshold() {
-        #expect(battery(now: -79, average: -79)?.powerSource == .adapter)
-        #expect(battery(now: -80, average: -80)?.powerSource == .adapterAndBattery)
-        #expect(battery(now: -2_000, average: -40)?.powerSource == .adapter)
-        #expect(battery(now: 0, average: -2_000)?.powerSource == .adapter)
+        #expect(battery(now: NSNumber(value: UInt32(bitPattern: -800)))?.drainWatts == nil)
     }
 
     @Test("Gives the adapter's wattage only while it is connected")

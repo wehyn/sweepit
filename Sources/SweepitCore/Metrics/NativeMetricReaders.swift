@@ -289,8 +289,7 @@ enum NativeMetricReaders {
             let timeRemainingMinutes: Int? = if let mins = rawMinutes, mins > 0 { mins } else { nil }
 
             let properties = details() ?? [:]
-            let nowWatts = signedWatts(properties, current: "InstantAmperage")
-            let averageWatts = signedWatts(properties, current: "Amperage")
+            let watts = signedWatts(properties)
             let adapter = properties["AdapterDetails"] as? [String: Any]
 
             return BatteryMetrics(
@@ -298,8 +297,9 @@ enum NativeMetricReaders {
                 isCharging: isCharging,
                 isPluggedIn: isPluggedIn,
                 timeRemainingMinutes: timeRemainingMinutes,
-                powerWatts: (nowWatts ?? averageWatts).map(abs).flatMap { $0 >= 0.05 ? $0 : nil },
-                drainWatts: BatteryMetrics.steadyDrain(nowWatts: nowWatts, averageWatts: averageWatts),
+                powerWatts: watts.map(abs).flatMap { $0 >= 0.05 ? $0 : nil },
+                drainWatts: watts.map { max(0, -$0) },
+                updateTime: (properties["UpdateTime"] as? NSNumber)?.intValue,
                 adapterWatts: (adapter?["Watts"] as? NSNumber)?.intValue
             )
         }
@@ -326,9 +326,9 @@ enum NativeMetricReaders {
     }
 
     /// Battery power in watts: positive while charging, negative while draining, `nil` if missing or implausible.
-    private static func signedWatts(_ properties: [String: Any], current key: String) -> Double? {
+    private static func signedWatts(_ properties: [String: Any]) -> Double? {
         guard let voltageMV = (properties["Voltage"] as? NSNumber)?.doubleValue, voltageMV > 0,
-              let ampsNum = properties[key] as? NSNumber else {
+              let ampsNum = (properties["InstantAmperage"] ?? properties["Amperage"]) as? NSNumber else {
             return nil
         }
 
