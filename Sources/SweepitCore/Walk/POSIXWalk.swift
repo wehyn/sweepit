@@ -162,7 +162,10 @@ enum POSIXWalk {
     static func readBulk(_ folder: Int32, into buffer: UnsafeMutableRawBufferPointer) -> Int {
         var wanted = attrlist()
         wanted.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        // Asking for the access rules (ACL) makes a file that has any come back with an error or an extra attribute,
+        // so it is looked up as in `forEachStat`. Otherwise bulk data shows sizes that its rules hide from a lookup.
         wanted.commonattr = BulkEntry.commonAttributes | attrgroup_t(ATTR_CMN_ERROR)
+            | attrgroup_t(ATTR_CMN_EXTENDED_SECURITY)
         wanted.fileattr = BulkEntry.fileAttributes
         return Int(getattrlistbulk(folder, &wanted, buffer.baseAddress, buffer.count, 0))
     }

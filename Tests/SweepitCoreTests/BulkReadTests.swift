@@ -196,15 +196,26 @@ struct BulkReadTests {
         #expect(!engine.replacingPathValidator(engine.pathValidator).walker.readsInBulk)
     }
 
-    @Test("The idle check looks files up one by one")
-    func idleCheckIsNotInBulk() throws {
+    @Test("Files with access rules are looked up, so a scan offers nothing it could not measure before")
+    func accessRules() throws {
         try withTempDir { root in
-            // Only a lookup is refused by this rule. Bulk data still has the date.
+            for name in ["plain", "denied", "allowed"] { try write(root + "/" + name) }
+            try run("/bin/chmod", "+a", "everyone deny readattr", root + "/denied")
+            try run("/bin/chmod", "+a", "everyone allow read", root + "/allowed")
+
+            let expected = oneByOne(root)
+            #expect(expected.contains("denied error \(EACCES)"))
+            #expect(inBulk(root) == expected)
+            let measured = try DirectoryWalker(readsInBulk: true).measure(at: root)
+            #expect(try measured == DirectoryWalker().measure(at: root))
+        }
+    }
+
+    @Test("A project with a file that can't be looked up is not idle")
+    func unreadableFileIsNotIdle() throws {
+        try withTempDir { root in
             try write(root + "/main.swift")
             try run("/bin/chmod", "+a", "everyone deny readattr", root + "/main.swift")
-            #expect(oneByOne(root) == ["main.swift error \(EACCES)"])
-            #expect(inBulk(root) != oneByOne(root))
-
             #expect(try ProjectArtifactsProbe.newestSourceModification(in: root, stopAfter: .distantFuture) == nil)
             #expect(try !ProjectArtifactRules.isIdle(activityRoot: root, now: .distantFuture))
         }
