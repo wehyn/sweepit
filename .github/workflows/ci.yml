@@ -24,12 +24,16 @@ jobs:
         # The oldest supported macOS and the first with Liquid Glass.
         os: [macos-15, macos-26]
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          # This repository uses SHA-256 object IDs. Fetch the event ref instead of the 64-character github.sha,
-          # which GitHub's checkout fetch endpoint does not resolve reliably for this repository format.
-          ref: ${{ github.ref }}
+      - name: Checkout the SHA-256 repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$GITHUB_WORKSPACE" -c http.extraheader="AUTHORIZATION: bearer $GITHUB_TOKEN" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
       - name: Select the newest Xcode 26
         shell: bash
         run: |
@@ -48,10 +52,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          ref: ${{ github.ref }}
+      - name: Checkout the SHA-256 repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$GITHUB_WORKSPACE" -c http.extraheader="AUTHORIZATION: bearer $GITHUB_TOKEN" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
       - name: Select the newest Xcode 26
         shell: bash
         run: |
