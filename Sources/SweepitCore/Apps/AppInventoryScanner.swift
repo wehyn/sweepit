@@ -47,7 +47,7 @@ public struct AppInventoryScanner: Sendable {
 
     public init(
         environment: ProbeEnvironment = .live(),
-        walker: DirectoryWalker = DirectoryWalker(),
+        walker: DirectoryWalker = DirectoryWalker(readsInBulk: true),
         maxConcurrentSizers: Int = 4,
         selfBundlePath: String? = AppMetadataReaders.currentAppBundlePath(),
         lastUsedProvider: @escaping LastUsedProvider = AppMetadataReaders.spotlightLastUsedDate,
