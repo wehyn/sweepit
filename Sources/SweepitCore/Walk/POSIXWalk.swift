@@ -38,13 +38,26 @@ enum POSIXWalk {
         return nil
     }
 
+    /// Whether an entry with this `d_type` can be a folder. Some file systems don't fill the type in, so an
+    /// unknown one still has to be looked up. A symlink to a folder is not a folder.
+    static func mayBeDirectory(_ type: UInt8) -> Bool {
+        type == UInt8(DT_DIR) || type == UInt8(DT_UNKNOWN)
+    }
+
     /// Calls `body` with every entry name of `dirPath` except `.` and `..`.
+    /// `directoriesOnly` leaves out entries the listing itself shows are not folders. Callers must still check
+    /// the rest with `lstatEntry`.
     /// Returns `nil` on success or the `opendir` failure.
     @discardableResult
-    static func forEachEntry(in dirPath: String, _ body: (String) throws -> Void) rethrows -> POSIXFailure? {
+    static func forEachEntry(
+        in dirPath: String,
+        directoriesOnly: Bool = false,
+        _ body: (String) throws -> Void
+    ) rethrows -> POSIXFailure? {
         guard let dir = opendir(dirPath) else { return POSIXFailure(code: errno) }
         defer { closedir(dir) }
         while let entry = readdir(dir) {
+            if directoriesOnly && !mayBeDirectory(entry.pointee.d_type) { continue }
             let name = withUnsafePointer(to: entry.pointee.d_name) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN)) { String(cString: $0) }
             }
@@ -67,13 +80,19 @@ enum POSIXWalk {
 
     /// `forEachEntry` plus `lstatEntry` in one step, for walks over many files. The kernel looks each entry up in
     /// the open folder instead of resolving its full path again, and names and paths are only built when read.
+    /// `directoriesOnly` works as in `forEachEntry` and saves the lookup of every entry it leaves out.
     @discardableResult
-    static func forEachStat(in dirPath: String, _ body: (StatEntry) throws -> Void) rethrows -> POSIXFailure? {
+    static func forEachStat(
+        in dirPath: String,
+        directoriesOnly: Bool = false,
+        _ body: (StatEntry) throws -> Void
+    ) rethrows -> POSIXFailure? {
         guard let dir = opendir(dirPath) else { return POSIXFailure(code: errno) }
         defer { closedir(dir) }
         let descriptor = dirfd(dir)
         let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name)!
         while let entry = readdir(dir) {
+            if directoriesOnly && !mayBeDirectory(entry.pointee.d_type) { continue }
             let name = UnsafeRawPointer(entry).advanced(by: nameOffset).assumingMemoryBound(to: CChar.self)
             if strcmp(name, ".") == 0 || strcmp(name, "..") == 0 { continue }
             var st = stat()

@@ -284,7 +284,7 @@ public struct ProjectArtifactsProbe: StorageProbe {
             visited += 1
             if visited.isMultiple(of: 64) { try Task.checkCancellation() }
 
-            POSIXWalk.forEachStat(in: dir) { entry in
+            POSIXWalk.forEachStat(in: dir, directoriesOnly: true) { entry in
                 guard case let .success(st) = entry.status,
                       (st.st_mode & S_IFMT) == S_IFDIR,   // symlinks and files are skipped
                       st.st_dev == device                 // never cross onto another volume
