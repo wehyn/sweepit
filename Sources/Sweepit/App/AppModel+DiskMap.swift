@@ -43,7 +43,7 @@ extension AppModel {
     }
 
     func startDiskMapScanIfNeeded() {
-        if isShowingDiskMap && diskMapSnapshot == nil && !isScanningDiskMap {
+        if isShowingDiskMap && (isDiskMapOutdated || (diskMapSnapshot == nil && !isScanningDiskMap)) {
             scanDiskMapRoot()
         }
     }
@@ -52,15 +52,25 @@ extension AppModel {
     /// result is there when they come back.
     func updateDiskMapPrefetching() {
         if isPanelVisible && isShowingDiskMap {
+            startDiskMapScanIfNeeded()
             prefetchDiskMapChildren()
         } else {
             cancelDiskMapPrefetches(keeping: nil)
         }
     }
 
+    /// Files were removed, so the map scans again the next time it is on screen, or now if it already is.
+    func markDiskMapOutdated() {
+        guard diskMapSnapshot != nil || isScanningDiskMap else { return }
+        isDiskMapOutdated = true
+        updateDiskMapPrefetching()
+    }
+
     /// Rescans the folder being shown: the whole root at the top level, otherwise just that folder.
     func refreshDiskMap() {
         if diskMapDrillStack.count > 1 {
+            // Scans already running may have read a folder before it changed.
+            cancelDiskMapPrefetches(keeping: nil)
             loadDiskMapSubtree(at: currentDiskMapPath)
         } else {
             scanDiskMapRoot()
@@ -153,6 +163,7 @@ extension AppModel {
         diskMapTask?.cancel()
         cancelDiskMapSubtreeLoad()
         cancelDiskMapPrefetches(keeping: nil)
+        isDiskMapOutdated = false
         diskMapLoadedSubtrees = [:]
         diskMapDrillStack = [diskMapRootPath]
         selectedDiskNode = nil
@@ -206,7 +217,7 @@ extension AppModel {
             }
             guard !Task.isCancelled, let self else { return }
             if let root {
-                self.diskMapLoadedSubtrees[path] = root
+                self.diskMapLoadedSubtrees.replaceFolder(at: path, with: root)
             }
             self.loadingDiskMapPath = nil
             if path == self.currentDiskMapPath {

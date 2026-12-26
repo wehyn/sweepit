@@ -177,3 +177,12 @@ public struct DiskReclaimIndex: Sendable {
         return matchesByPath[node.path]
     }
 }
+
+extension [String: DiskTreeNode] {
+    /// Stores a new scan of the folder at `path` and drops earlier scans of anything inside it.
+    public mutating func replaceFolder(at path: String, with node: DiskTreeNode) {
+        let prefix = path == "/" ? "/" : path + "/"
+        self = filter { !$0.key.hasPrefix(prefix) }
+        self[path] = node
+    }
+}
