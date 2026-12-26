@@ -84,6 +84,54 @@ struct WalkFoundationTests {
         }
     }
 
+    @Test("Listing only folders leaves out files and symlinks, and the default leaves out nothing")
+    func directoriesOnlyListing() throws {
+        try withTempDir { root in
+            try write(root, "file.txt")
+            try write(root, "folder/inner.txt")
+            try write(root, ".hidden/inner.txt")
+            let fm = FileManager.default
+            try fm.createSymbolicLink(atPath: root.path + "/link", withDestinationPath: "folder")
+            try fm.createSymbolicLink(atPath: root.path + "/broken", withDestinationPath: "missing")
+
+            func listed(directoriesOnly: Bool) -> (names: Set<String>, stats: Set<String>) {
+                var names: Set<String> = []
+                var stats: Set<String> = []
+                POSIXWalk.forEachEntry(in: root.path, directoriesOnly: directoriesOnly) { names.insert($0) }
+                POSIXWalk.forEachStat(in: root.path, directoriesOnly: directoriesOnly) { entry in
+                    if case .success = entry.status { stats.insert(entry.name) }
+                }
+                return (names, stats)
+            }
+            let folders = listed(directoriesOnly: true)
+            #expect(folders.names == ["folder", ".hidden"])
+            #expect(folders.stats == ["folder", ".hidden"])
+            let all = listed(directoriesOnly: false)
+            #expect(all.names == ["file.txt", "folder", ".hidden", "link", "broken"])
+            #expect(all.stats == all.names)
+
+            var byDefault: Set<String> = []
+            POSIXWalk.forEachEntry(in: root.path) { byDefault.insert($0) }
+            #expect(byDefault == all.names)
+            byDefault = []
+            POSIXWalk.forEachStat(in: root.path) { byDefault.insert($0.name) }
+            #expect(byDefault == all.names)
+
+            let missing = root.path + "/missing"
+            #expect(POSIXWalk.forEachEntry(in: missing, directoriesOnly: true) { _ in }?.code == ENOENT)
+            #expect(POSIXWalk.forEachStat(in: missing, directoriesOnly: true) { _ in }?.code == ENOENT)
+        }
+    }
+
+    @Test("Entries of unknown type are still looked up when listing only folders")
+    func unknownTypeMayBeDirectory() {
+        #expect(POSIXWalk.mayBeDirectory(UInt8(DT_DIR)))
+        #expect(POSIXWalk.mayBeDirectory(UInt8(DT_UNKNOWN)))
+        for type in [DT_REG, DT_LNK, DT_FIFO, DT_SOCK, DT_CHR, DT_BLK, DT_WHT] {
+            #expect(!POSIXWalk.mayBeDirectory(UInt8(type)))
+        }
+    }
+
     @Test("Entries of a folder that may be listed but not entered count as permission errors")
     func unsearchableFolder() throws {
         try withTempDir { root in
