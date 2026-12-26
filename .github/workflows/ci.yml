@@ -27,6 +27,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          # This repository uses SHA-256 object IDs. Fetch the event ref instead of the 64-character github.sha,
+          # which GitHub's checkout fetch endpoint does not resolve reliably for this repository format.
+          ref: ${{ github.ref }}
       - name: Select the newest Xcode 26
         shell: bash
         run: |
@@ -48,6 +51,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          ref: ${{ github.ref }}
       - name: Select the newest Xcode 26
         shell: bash
         run: |
