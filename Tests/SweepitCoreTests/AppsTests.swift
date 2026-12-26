@@ -434,6 +434,26 @@ struct AppLeftoverMatchingTests {
         #expect(try app(apps, "com.other.app").folders.isEmpty)
     }
 
+    @Test("Associated bundle IDs match in any case, but only as a whole")
+    func associatedBundleIDs() async throws {
+        let fx = try AppsFixture()
+        defer { fx.cleanup() }
+
+        try fx.makeApp(name: "Foo", bundleID: "com.Foo.bar")
+        try fx.makeApp(in: fx.sys.appendingPathComponent("Applications/Suite"), name: "Nested", bundleID: "com.Suite.nested")
+        let own = [
+            try fx.writeLaunchAgent("agent1.plist", ["AssociatedBundleIdentifiers": ["com.foo.BAR"]]),
+            // Neither names the unlisted app itself.
+            try fx.writeLaunchAgent("com.foo.bar.a.plist", ["AssociatedBundleIdentifiers": ["com.suite.nested.extra"]]),
+            try fx.writeLaunchAgent("com.foo.bar.b.plist", ["AssociatedBundleIdentifiers": ["com.suite"]])
+        ]
+        try fx.writeLaunchAgent("agent2.plist", ["AssociatedBundleIdentifiers": ["com.foo.bar.extra"]])
+        try fx.writeLaunchAgent("com.foo.bar.c.plist", ["AssociatedBundleIdentifiers": ["com.suite.NESTED"]])
+
+        let foo = try app(try await fx.inventory(), "com.Foo.bar")
+        #expect(Set(foo.folders.map(\.path)) == Set(own))
+    }
+
     @Test("Matches LaunchAgents by name, Label, AssociatedBundleIdentifiers or a program inside the bundle")
     func launchAgents() async throws {
         let fx = try AppsFixture()
