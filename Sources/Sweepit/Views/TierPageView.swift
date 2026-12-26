@@ -22,8 +22,10 @@ struct TierPageView: View {
                 list(of: items)
             }
         }
-        .onChange(of: items, initial: true) { _, items in
-            conflicts = model.openAppConflicts(for: items)
+        .task(id: items) {
+            // The notes of the last check stay until this one is done, so rows don't flicker.
+            guard let found = await model.openAppConflicts(for: items) else { return }
+            conflicts = found
         }
     }
 
@@ -113,14 +115,18 @@ struct TierPageView: View {
 // MARK: - Shared with the item page
 
 extension AppModel {
-    /// Items whose app is open. Leaves out command-line tools: finding those is slow, so only the
-    /// Clean dialog checks them.
-    func openAppConflicts(for items: [ScanItem]) -> [RunningAppConflict] {
-        reclaimEngine.runningAppDetector.detectConflicts(
-            for: items,
-            runningBundleIDs: runningBundleIDsProvider(),
-            runningAppNames: runningAppNamesProvider()
-        )
+    /// Items whose app is open. Reading the running apps is as slow as comparing them, so both happen in the
+    /// background. `nil` when the task was cancelled, because the list has changed or closed by then.
+    /// Leaves out command-line tools: finding those is slow, so only the Clean dialog checks them.
+    func openAppConflicts(for items: [ScanItem]) async -> [RunningAppConflict]? {
+        let detector = reclaimEngine.runningAppDetector
+        let bundleIDs = runningBundleIDsProvider
+        let appNames = runningAppNamesProvider
+
+        let conflicts = await Task.detached(priority: .userInitiated) {
+            detector.detectConflicts(for: items, runningBundleIDs: bundleIDs(), runningAppNames: appNames())
+        }.value
+        return Task.isCancelled ? nil : conflicts
     }
 
     /// "3 of 9 selected (1.2 GB)" while only some of an item's children are ticked.
@@ -131,13 +137,5 @@ extension AppModel {
 
     func childSelectionText(for item: ScanItem) -> String {
         "\(item.children.count { selectedChildIDs.contains($0.id) }) of \(item.children.count) selected"
-    }
-}
-
-extension [RunningAppConflict] {
-    /// `true` when the clean would skip the whole item, not just some of its children.
-    func coverAll(of item: ScanItem) -> Bool {
-        let count = count { $0.itemID == item.id }
-        return count > 0 && count >= item.children.count
     }
 }
