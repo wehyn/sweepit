@@ -326,7 +326,7 @@ struct FolderReader: Sendable {
         while let folder = stack.popLast() {
             // Opening a folder is work too, even an empty one.
             try countVisit()
-            let failure = try POSIXWalk.forEachStat(in: folder) { entry in
+            let failure = try POSIXWalk.forEachStatInBulk(in: folder) { entry in
                 try countVisit()
                 let st: stat
                 switch entry.status {
