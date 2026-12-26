@@ -36,8 +36,10 @@ struct LiveNumber: View {
             .foregroundStyle(.clear)
             .lineLimit(1)
             .fixedSize()
-            .overlay {
+            // Lines are taller for some preferred languages, such as Thai, so match baselines rather than tops.
+            .overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
                 RollingGlyphs(text: text, font: size.nsFont, color: color)
+                    .alignmentGuide(.firstTextBaseline) { _ in size.nsFont.ascender.rounded() }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -116,6 +118,9 @@ private final class RollingGlyphsView: NSView {
 private final class GlyphLayer: CALayer {
     var text: NSAttributedString?
     var origin = CGPoint.zero
+
+    /// Without this, Core Animation cross-fades every redraw, even of characters that stay the same.
+    override func action(forKey event: String) -> (any CAAction)? { nil }
 
     override func draw(in context: CGContext) {
         guard let text else { return }
