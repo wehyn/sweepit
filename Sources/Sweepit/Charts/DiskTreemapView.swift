@@ -135,7 +135,7 @@ private struct TreemapTileCell: View {
                 // Pale tiles need an edge on a white card.
                 if colorScheme == .light && reclaim == nil {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.1))
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
                 }
             }
             .overlay(alignment: .topLeading) { label }

@@ -329,7 +329,7 @@ private struct StorageHeroView: View {
             ForEach(segments) { segment in
                 HStack(spacing: 5) {
                     Circle().fill(segment.color)
-                        .overlay { if segment.title == "Free" { Circle().strokeBorder(SweepitColor.trackEdge) } }
+                        .overlay { if segment.title == "Free" { Circle().strokeBorder(SweepitColor.trackEdge, lineWidth: 0.5) } }
                         .frame(width: 8, height: 8)
                     Text(segment.title).foregroundStyle(SweepitColor.muted)
                     Text(ByteFormatting.compactMenuBar(from: segment.bytes))

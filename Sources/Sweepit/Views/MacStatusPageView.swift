@@ -101,7 +101,7 @@ struct MacStatusPageView: View {
             HStack(spacing: 4) {
                 if let color {
                     Circle().fill(color)
-                        .overlay { Circle().strokeBorder(edge) }
+                        .overlay { Circle().strokeBorder(edge, lineWidth: 0.5) }
                         .frame(width: 6, height: 6)
                 }
                 Text(label)
