@@ -37,6 +37,16 @@ chmod +x scripts/bundle.sh && ./scripts/bundle.sh
 open dist/Sweepit.app
 ```
 
+macOS asks for Sweepit's permissions again after every rebuild, unless you sign with your own certificate. A free one
+from Xcode works: Settings › Accounts › Manage Certificates › + › Apple Development. Choose it once with its hash from
+`security find-identity -v -p codesigning`, and again when you replace an expired certificate:
+
+```bash
+git config sweepit.signIdentity <hash>
+```
+
+Builds signed this way contain your name and team ID, so don't share them.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

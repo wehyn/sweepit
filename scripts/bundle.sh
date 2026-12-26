@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT/dist/Sweepit.app"
 
+# Without a certificate the build is signed ad hoc. macOS then sees every rebuild as a new app and asks for its
+# permissions again. To keep them, choose a certificate once (see README). It is never committed.
+# Git exits with 1 when nothing is chosen. Any other error stops the build.
+IDENTITY="$(git -C "$ROOT" config sweepit.signIdentity || { [ $? -eq 1 ] && echo -; })"
+
 swift build -c release --package-path "$ROOT"
 
 rm -rf "$APP_DIR"
@@ -44,7 +49,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Ad-hoc sign with a stable bundle identifier so macOS TCC / Full Disk Access accepts Sweepit.app.
-codesign --force --deep --sign - --identifier com.wehyn.sweepit "$APP_DIR"
+if ! codesign --force --deep --timestamp=none --sign "$IDENTITY" --identifier com.wehyn.sweepit "$APP_DIR"; then
+  # The linker already signed the binary ad hoc, so what is left would still open.
+  rm -rf "$APP_DIR"
+  echo "Signing failed, so there is no app in dist. Check the certificate chosen in sweepit.signIdentity." >&2
+  exit 1
+fi
 
 echo "Built and signed $APP_DIR"
