@@ -168,6 +168,16 @@ public struct DiskIOMetrics: Equatable, Sendable {
     }
 }
 
+/// Where the Mac's power comes from right now.
+public enum PowerSource: Equatable, Sendable {
+    case adapter
+    /// The adapter runs the Mac and fills the battery.
+    case adapterCharging
+    /// The adapter can't keep up, so the battery helps.
+    case adapterAndBattery
+    case battery
+}
+
 /// Internal battery telemetry, omitted (`nil`) on desktop Macs without a battery.
 public struct BatteryMetrics: Equatable, Sendable {
     public let chargePercent: Int
@@ -175,13 +185,24 @@ public struct BatteryMetrics: Equatable, Sendable {
     public let isPluggedIn: Bool
     public let timeRemainingMinutes: Int?
     public let powerWatts: Double?
+    /// What the battery gave at its last update, 0 while it charges. `nil` when unknown.
+    public let drainWatts: Double?
+    /// When the battery last updated its readings, in seconds. Polls in between get the same readings again.
+    public let updateTime: Int?
+    /// Whether the battery keeps draining while plugged in; see `DrainTracker`.
+    var isDrainSteady = false
+    /// The most the connected adapter can deliver.
+    public let adapterWatts: Int?
 
     public init(
         chargePercent: Int,
         isCharging: Bool,
         isPluggedIn: Bool,
         timeRemainingMinutes: Int?,
-        powerWatts: Double?
+        powerWatts: Double?,
+        drainWatts: Double? = nil,
+        updateTime: Int? = nil,
+        adapterWatts: Int? = nil
     ) {
         self.chargePercent = min(100, max(0, chargePercent))
         self.isCharging = isCharging
@@ -196,6 +217,48 @@ public struct BatteryMetrics: Equatable, Sendable {
         } else {
             self.powerWatts = nil
         }
+        self.drainWatts = drainWatts
+        self.updateTime = updateTime
+        self.adapterWatts = adapterWatts.flatMap { isPluggedIn && $0 > 0 ? $0 : nil }
+    }
+
+    public var powerSource: PowerSource {
+        guard isPluggedIn else { return .battery }
+        if isDrainSteady { return .adapterAndBattery }
+        return isCharging ? .adapterCharging : .adapter
+    }
+}
+
+/// Decides whether a plugged-in Mac really uses its battery too: only after two battery updates in a row show a drain.
+/// The battery updates about once a minute, so a single brief drain would otherwise stay on screen until the next one.
+struct DrainTracker {
+    /// One watt empties a laptop battery by only 1 or 2% an hour. Less than that is measurement noise or upkeep,
+    /// while a Mac that needs more than its adapter gives takes several watts.
+    static let thresholdWatts = 1.0
+    /// Updates further apart, such as before and after sleep, say nothing about the time between them.
+    static let maxSecondsBetweenUpdates = 180
+
+    private var last: (time: Int, isDraining: Bool)?
+    private var isSteady = false
+
+    mutating func isSteady(after battery: BatteryMetrics?) -> Bool {
+        guard let battery, let time = battery.updateTime else {
+            self = DrainTracker()
+            return false
+        }
+        guard battery.isPluggedIn else {
+            // Remembered as no drain, because the same reading can still be there just after plugging in.
+            last = (time, false)
+            isSteady = false
+            return false
+        }
+        if time == last?.time { return isSteady }
+
+        let isDraining = (battery.drainWatts ?? 0) >= Self.thresholdWatts
+        let follows = last.map { $0.isDraining && (1...Self.maxSecondsBetweenUpdates).contains(time - $0.time) } ?? false
+        isSteady = isDraining && follows
+        last = (time, isDraining)
+        return isSteady
     }
 }
 

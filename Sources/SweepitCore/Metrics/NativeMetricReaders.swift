@@ -258,12 +258,15 @@ enum NativeMetricReaders {
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else {
             return nil
         }
+        let descriptions = sources.compactMap {
+            IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any]
+        }
+        return battery(from: descriptions, details: readSmartBattery)
+    }
 
-        for source in sources {
-            guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] else {
-                continue
-            }
-
+    /// `details` is only read when there is an internal battery.
+    static func battery(from descriptions: [[String: Any]], details: () -> [String: Any]?) -> BatteryMetrics? {
+        for description in descriptions {
             let sourceType = description[kIOPSTypeKey] as? String
             guard sourceType == kIOPSInternalBatteryType else {
                 continue
@@ -285,22 +288,27 @@ enum NativeMetricReaders {
                 : (description[kIOPSTimeToEmptyKey] as? Int)
             let timeRemainingMinutes: Int? = if let mins = rawMinutes, mins > 0 { mins } else { nil }
 
-            let powerWatts = readBatteryPowerWatts()
+            let properties = details() ?? [:]
+            let watts = signedWatts(properties)
+            let adapter = properties["AdapterDetails"] as? [String: Any]
 
             return BatteryMetrics(
                 chargePercent: chargePercent,
                 isCharging: isCharging,
                 isPluggedIn: isPluggedIn,
                 timeRemainingMinutes: timeRemainingMinutes,
-                powerWatts: powerWatts
+                powerWatts: watts.map(abs).flatMap { $0 >= 0.05 ? $0 : nil },
+                drainWatts: watts.map { max(0, -$0) },
+                updateTime: (properties["UpdateTime"] as? NSNumber)?.intValue,
+                adapterWatts: (adapter?["Watts"] as? NSNumber)?.intValue
             )
         }
 
         return nil
     }
 
-    /// Reads instantaneous battery power draw/charge rate in watts from `AppleSmartBattery`, if available.
-    private static func readBatteryPowerWatts() -> Double? {
+    /// Reads the properties of `AppleSmartBattery`, if available: voltage, currents and the connected adapter.
+    private static func readSmartBattery() -> [String: Any]? {
         guard let matching = IOServiceMatching("AppleSmartBattery") else {
             return nil
         }
@@ -314,24 +322,21 @@ enum NativeMetricReaders {
               let properties = propertiesRef?.takeRetainedValue() as? [String: Any] else {
             return nil
         }
+        return properties
+    }
 
-        guard let voltageMV = (properties["Voltage"] as? NSNumber)?.doubleValue,
-              voltageMV > 0 else {
+    /// Battery power in watts: positive while charging, negative while draining, `nil` if missing or implausible.
+    private static func signedWatts(_ properties: [String: Any]) -> Double? {
+        guard let voltageMV = (properties["Voltage"] as? NSNumber)?.doubleValue, voltageMV > 0,
+              let ampsNum = (properties["InstantAmperage"] ?? properties["Amperage"]) as? NSNumber else {
             return nil
         }
-
-        let rawAmpsNum = (properties["InstantAmperage"] as? NSNumber)
-            ?? (properties["Amperage"] as? NSNumber)
-        guard let ampsNum = rawAmpsNum else { return nil }
 
         // InstantAmperage on Apple Silicon may arrive as a 64-bit two's-complement unsigned integer.
         let signedAmps = Double(Int64(bitPattern: ampsNum.uint64Value))
 
-        let watts = abs(voltageMV * signedAmps) / 1_000_000.0
-        guard watts.isFinite, watts >= 0.05, watts < 500 else {
-            return nil
-        }
-        return watts
+        let watts = voltageMV * signedAmps / 1_000_000.0
+        return abs(watts) < 500 ? watts : nil
     }
 
     /// Reads CPU time (in nanoseconds) for all accessible processes via `libproc`.
