@@ -44,7 +44,7 @@ enum SweepitColor {
     /// Secondary text. The system's own secondary colour is too faint for small text on glass.
     static let muted = Color.primary.opacity(0.72)
     /// Warning text. System orange is too light to read as small text in light mode.
-    static let warningText = adaptive(light: NSColor(srgbRed: 0.678, green: 0.263, blue: 0, alpha: 1), dark: .systemOrange)
+    static let warningText = adaptive(light: NSColor(srgbRed: 0.5, green: 0.25, blue: 0, alpha: 1), dark: .systemOrange)
     static let criticalText = adaptive(light: NSColor(srgbRed: 0.769, green: 0, blue: 0.102, alpha: 1), dark: .systemRed)
 
     /// Light mode only: a pale wash over the window's glass, so text stays readable on any wallpaper.
@@ -53,8 +53,8 @@ enum SweepitColor {
     static let card = adaptive(light: NSColor(white: 1, alpha: 0.8), dark: .quaternarySystemFill)
     static let cardEdge = adaptive(light: NSColor(white: 0, alpha: 0.08), dark: .clear)
     static let cardEdgeIncreasedContrast = adaptive(light: NSColor(white: 0, alpha: 0.5), dark: .clear)
-    /// Text of link buttons. The system's link blue is too light on the panel in light mode.
-    static let link = adaptive(light: darkBlue, dark: .linkColor)
+    /// Link buttons in light mode, where the system's link blue is too light on the panel.
+    static let link = Color(nsColor: darkBlue)
     static let accentText = adaptive(light: darkBlue, dark: .controlAccentColor)
     private static let darkBlue = NSColor(srgbRed: 0, green: 0.29, blue: 0.72, alpha: 1)
 
@@ -106,13 +106,36 @@ extension View {
     }
 
     func linkButton() -> some View {
-        buttonStyle(.link).foregroundStyle(SweepitColor.link)
+        buttonStyle(PanelLinkStyle())
     }
 }
 
 extension EnvironmentValues {
     /// Sheets are opaque white in light mode, where a white card would not show.
     @Entry var isOnSheet = false
+}
+
+/// The system's link button, darker in light mode. A colour of our own also covers up the disabled look,
+/// so disabled links keep the system's.
+private struct PanelLinkStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LinkLabel(configuration: configuration)
+    }
+
+    private struct LinkLabel: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorScheme) private var colorScheme
+
+        var body: some View {
+            let button = Button(configuration).buttonStyle(.link)
+            if isEnabled && colorScheme == .light {
+                button.foregroundStyle(SweepitColor.link)
+            } else {
+                button
+            }
+        }
+    }
 }
 
 private struct CardBackground: ViewModifier {
