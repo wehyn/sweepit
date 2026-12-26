@@ -5,8 +5,8 @@ import SwiftUI
 /// chevron open the item page. Manual rows have no tick box, so the whole row opens the page.
 struct ScanItemRowView: View {
     /// Lines the divider up with the title.
-    static let dividerInset: CGFloat = 84
-    static let manualDividerInset: CGFloat = 54
+    static let dividerInset: CGFloat = 86
+    static let manualDividerInset: CGFloat = SweepitTokens.rowTextInset
 
     let item: ScanItem
     let selectionState: SelectionState
@@ -67,7 +67,7 @@ struct ScanItemRowView: View {
         HStack(spacing: 12) {
             ScanItemIconView(hint: item.iconHint, bundleIdentifierHint: item.bundleIdentifierHint, size: 28)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(item.title)
                         .font(.body.weight(.medium))
@@ -94,7 +94,7 @@ struct ScanItemRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .frame(minHeight: SweepitTokens.rowMinHeight)
         .contentShape(Rectangle())
     }
@@ -102,8 +102,8 @@ struct ScanItemRowView: View {
 
 /// One file or folder inside an item, listed on the item page.
 struct ScanChildRowView: View {
-    static let dividerInset: CGFloat = 78
-    static let manualDividerInset: CGFloat = 48
+    static let dividerInset: CGFloat = 80
+    static let manualDividerInset: CGFloat = 50
 
     let child: ScanChildItem
     /// `nil` for Manual items, which can't be selected.
@@ -146,7 +146,7 @@ struct ScanChildRowView: View {
                 .interpolation(.high)
                 .frame(width: 22, height: 22)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body.weight(.medium))
                     .lineLimit(1)

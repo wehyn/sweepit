@@ -227,7 +227,7 @@ struct CleanConfirmationSheet: View {
         }
         .opacity(isSelected ? 1 : 0.7)
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture {
             if !isLocked && !isCleaning {

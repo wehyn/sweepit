@@ -235,6 +235,8 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
     public let diskIO: DiskIOMetrics
     public let battery: BatteryMetrics?
     public let thermal: ThermalLevel
+    /// Hottest part of the chip in degrees Celsius, or `nil` where it can't be read.
+    public let chipTemperature: Double?
 
     public init(
         timestamp: Date,
@@ -243,7 +245,8 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
         network: NetworkMetrics,
         diskIO: DiskIOMetrics,
         battery: BatteryMetrics?,
-        thermal: ThermalLevel
+        thermal: ThermalLevel,
+        chipTemperature: Double? = nil
     ) {
         self.timestamp = timestamp
         self.cpu = cpu
@@ -252,6 +255,7 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
         self.diskIO = diskIO
         self.battery = battery
         self.thermal = thermal
+        self.chipTemperature = chipTemperature
     }
 
     /// `false` once the reading is too old to be shown as live: a few missed updates.

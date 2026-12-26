@@ -3,31 +3,35 @@ import SwiftUI
 
 private let shortListCount = 5
 
-/// Apps by memory, each with a way to quit it.
-struct AppMemoryList: View {
+/// Apps by memory, each with a way to quit it, or by CPU use.
+struct AppUsageList: View {
+    private enum Order: String, CaseIterable {
+        case memory = "Memory"
+        case cpu = "CPU"
+    }
+
     let usage: AppUsageState
+    @State private var order = Order.memory
     @State private var isExpanded = false
 
     var body: some View {
-        let apps = usage.byMemory.apps
-        SectionCaption(text: "Apps by memory") {
-            // Keeps its place when hidden, so the rows below don't move when it appears.
-            let isNeeded = apps.count > shortListCount
-            Button(isExpanded ? "Show fewer" : "Show all \(apps.count)") { isExpanded.toggle() }
-                .panelButton(.row)
-                .accessibilityLabel(isExpanded ? "Show fewer apps" : "Show all \(apps.count) apps")
-                .opacity(isNeeded ? 1 : 0)
-                .disabled(!isNeeded)
-                .accessibilityHidden(!isNeeded)
+        SectionCaption(text: "Apps") {
+            Picker("Sort apps by", selection: $order) {
+                ForEach(Order.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
         }
         RowGroup {
             if let latest = usage.latest {
-                ForEach(isExpanded ? apps : Array(apps.prefix(shortListCount))) { app in
-                    AppMemoryRow(app: app, quitter: usage.quitter)
-                    RowDivider()
-                }
-                OtherProcessesRow {
-                    RowValue(text: ByteFormatting.memory(from: latest.otherMemoryBytes))
+                // The leaving and the arriving list overlap while they slide, each on its own side of the switch.
+                ZStack(alignment: .top) {
+                    switch order {
+                    case .memory: VStack(spacing: 0) { memoryRows(latest) }.transition(slide(from: -1))
+                    case .cpu: VStack(spacing: 0) { cpuRows(latest) }.transition(slide(from: 1))
+                    }
                 }
             } else {
                 AppListPlaceholder()
@@ -35,6 +39,7 @@ struct AppMemoryList: View {
         }
         .onHover { usage.isPointerOverList = $0 }
         .smoothly(isExpanded)
+        .smoothly(order)
         .confirmationDialog(
             "Force quit \(usage.quitter.pendingForceQuit?.name ?? "this app")?",
             isPresented: Binding(
@@ -48,67 +53,108 @@ struct AppMemoryList: View {
             Text("Unsaved changes in \(app.name) will be lost.")
         }
     }
-}
 
-/// Apps by CPU use.
-struct BusiestAppsList: View {
-    let usage: AppUsageState
+    private func slide(from side: CGFloat) -> AnyTransition {
+        .offset(x: 28 * side).combined(with: .opacity)
+    }
 
-    var body: some View {
-        SectionCaption(text: "Busiest apps") {
-            Text("CPU")
-                .font(.callout)
-                .foregroundStyle(SweepitColor.muted)
-                .padding(.trailing, SweepitTokens.cardPadding - SweepitTokens.headingInset)
-                .help("100% is one core working flat out, so busy apps can go above it")
+    @ViewBuilder
+    private func memoryRows(_ latest: AppUsageSnapshot) -> some View {
+        let apps = usage.byMemory.apps
+        ForEach(isExpanded ? apps : Array(apps.prefix(shortListCount))) { app in
+            AppMemoryRow(app: app, quitter: usage.quitter)
+            RowDivider()
         }
-        RowGroup {
-            if let latest = usage.latest {
-                let shown = usage.byCPU.apps.prefix(shortListCount)
-                let highest = max(latest.otherCPUPercent, shown.map(\.cpuPercent).max() ?? 0)
-                ForEach(shown) { app in
-                    PanelRow(title: app.name, subtitle: "\(ByteFormatting.memory(from: app.memoryBytes)) of memory") {
-                        AppUsageIcon(bundlePath: app.bundlePath)
-                    } trailing: {
-                        CPULevel(percent: app.cpuPercent, highest: highest)
-                    }
-                    .monospacedDigit()
-                    .accessibilityElement(children: .combine)
-                    RowDivider()
+        OtherProcessesRow {
+            RowValue(text: ByteFormatting.memory(from: latest.otherMemoryBytes))
+        }
+        if apps.count > shortListCount {
+            RowDivider(leading: SweepitTokens.cardPadding)
+            Button { isExpanded.toggle() } label: {
+                Text(isExpanded ? "Show fewer" : "Show all \(apps.count) apps")
+                    .font(.body)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RowButtonStyle())
+        }
+    }
+
+    @ViewBuilder
+    private func cpuRows(_ latest: AppUsageSnapshot) -> some View {
+        let shown = usage.byCPU.apps.prefix(shortListCount)
+        let highest = max(latest.otherCPUPercent, shown.map(\.cpuPercent).max() ?? 0)
+        Group {
+            ForEach(shown) { app in
+                PanelRow(title: app.name, subtitle: "\(ByteFormatting.memory(from: app.memoryBytes)) of memory") {
+                    AppUsageIcon(bundlePath: app.bundlePath)
+                } trailing: {
+                    CPULevel(percent: app.cpuPercent, highest: highest)
                 }
-                OtherProcessesRow {
-                    CPULevel(percent: latest.otherCPUPercent, highest: highest)
-                }
-            } else {
-                AppListPlaceholder()
+                .monospacedDigit()
+                .accessibilityElement(children: .combine)
+                RowDivider()
+            }
+            OtherProcessesRow {
+                CPULevel(percent: latest.otherCPUPercent, highest: highest)
             }
         }
+        .help("100% is one core working flat out, so busy apps can go above it")
     }
 }
 
 private struct AppMemoryRow: View {
     let app: AppResourceUsage
     let quitter: AppQuitter
+    @State private var isHovered = false
+    @State private var quitWidth: CGFloat = 0
 
     var body: some View {
         let phase = quitter.phase(for: app)
         let isClosed = app.isClosed || phase == .closed
+        let offersQuit = app.canQuit && !isClosed && (phase == nil || phase == .failed)
+        let showsQuit = offersQuit && isHovered
+        // The size keeps this much room beside it and only slides over, so pointing at a row lays nothing out again.
+        let quitRoom = offersQuit ? quitWidth + SweepitTokens.iconGap : 0
         HStack(spacing: 0) {
             PanelRow(title: app.name, subtitle: status(phase)) {
                 AppUsageIcon(bundlePath: app.bundlePath)
             } trailing: {
                 if !isClosed {
                     RowValue(text: ByteFormatting.memory(from: app.memoryBytes))
+                        .padding(.leading, quitRoom)
+                        .offset(x: showsQuit ? -quitRoom : 0)
                 }
             }
             .accessibilityElement(children: .combine)
 
-            if app.canQuit, !isClosed {
+            // Progress and Force quit always show.
+            if app.canQuit, !isClosed, !offersQuit {
                 action(phase)
                     .fixedSize()
                     .padding(.trailing, SweepitTokens.cardPadding)
             }
         }
+        // A plain Quit waits for the pointer, but VoiceOver and the keyboard can always reach it.
+        .overlay(alignment: .trailing) {
+            if offersQuit {
+                action(phase)
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quitWidth = $0 }
+                    .opacity(showsQuit ? 1 : 0)
+                    .offset(x: showsQuit ? 0 : 8)
+                    .allowsHitTesting(showsQuit)
+                    .padding(.trailing, SweepitTokens.cardPadding)
+            }
+        }
+        .contentShape(Rectangle())
+        .rowHover()
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            if offersQuit { Button("Quit \(app.name)") { quitter.quit(app) } }
+        }
+        .smoothly(isHovered, PanelMotion.reveal)
         .smoothly(phase)
         .onChange(of: phase) { _, phase in
             guard phase != nil, let status = status(phase) else { return }

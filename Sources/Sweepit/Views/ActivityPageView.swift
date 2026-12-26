@@ -134,7 +134,7 @@ private struct CleanRunCard: View {
         let counts = run.targetCounts.text(deleted: "deleted")
         return HStack(spacing: 12) {
             TileIcon(systemImage: icon.symbol, color: icon.color)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(run.freedSummary ?? "Nothing removed")
                     .font(.body.weight(.medium))
                     .lineLimit(1)
@@ -156,7 +156,7 @@ private struct CleanRunCard: View {
                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
         }
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
     }
 
@@ -217,7 +217,7 @@ private struct CleanOutcomeRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
     }
 

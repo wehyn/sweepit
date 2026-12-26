@@ -45,7 +45,7 @@ struct DiskMapInspectorBar: View {
 
         return HStack(spacing: 10) {
             icon(for: node)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(node.name)
                         .font(.body.weight(.medium))

@@ -17,7 +17,6 @@ struct SettingsPageView: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .scrollIndicators(.never)
-        .preference(key: ToolbarTitleKey.self, value: "Settings")
     }
 
     /// `swift run` has no Info.plist, so there is no version to show.
@@ -37,6 +36,11 @@ struct SettingsPageView: View {
                     Text("\(metric.title) (\(previewValue(for: metric)))").tag(metric)
                 }
             }
+        } header: {
+            Text("Settings")
+                .font(.title.weight(.bold))
+                .foregroundStyle(Color.primary)
+                .padding(.bottom, SweepitTokens.relatedGap)
         }
     }
 

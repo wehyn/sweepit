@@ -3,13 +3,11 @@ import SwiftUI
 
 // Building blocks shared by every panel page.
 
-/// Scrolling page with a large title. The title moves into the toolbar once it scrolls away.
+/// Scrolling page with a large title.
 struct PanelPageScaffold<Content: View>: View {
     let title: String
     var subtitle: String?
     @ViewBuilder let content: Content
-
-    @State private var isTitleHidden = false
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -34,19 +32,6 @@ struct PanelPageScaffold<Content: View>: View {
             .padding(.top, 2)
             .padding(.bottom, SweepitTokens.outerPadding)
         }
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 26 } action: { _, hidden in
-            isTitleHidden = hidden
-        }
-        .preference(key: ToolbarTitleKey.self, value: isTitleHidden ? title : "")
-    }
-}
-
-/// Title the toolbar shows; empty while the page's own large title is visible.
-struct ToolbarTitleKey: PreferenceKey {
-    static let defaultValue = ""
-    static func reduce(value: inout String, nextValue: () -> String) {
-        let next = nextValue()
-        if !next.isEmpty { value = next }
     }
 }
 
@@ -63,7 +48,7 @@ extension View {
 struct TileIcon: View {
     let systemImage: String
     let color: Color
-    var size: CGFloat = 28
+    var size: CGFloat = SweepitTokens.iconSize
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
@@ -90,8 +75,8 @@ struct RowGroup<Content: View>: View {
 }
 
 struct RowDivider: View {
-    /// 54 lines up with text after a 28-point icon; use 14 for rows without one.
-    var leading: CGFloat = 54
+    /// Lines up with the text after an icon; use `cardPadding` for rows without one.
+    var leading: CGFloat = SweepitTokens.rowTextInset
 
     var body: some View {
         Divider()
@@ -110,7 +95,7 @@ struct PanelRow<Leading: View, Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             leading
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
@@ -125,7 +110,7 @@ struct PanelRow<Leading: View, Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .frame(minHeight: SweepitTokens.rowMinHeight)
         .contentShape(Rectangle())
     }
@@ -216,7 +201,7 @@ struct SectionCaption<Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, SweepitTokens.headingInset)
-        .padding(.bottom, -8)
+        .padding(.bottom, SweepitTokens.relatedGap - SweepitTokens.stackGap)
     }
 }
 
@@ -270,7 +255,7 @@ struct NoticeCard<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             TileIcon(systemImage: systemImage, color: color)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 Text(message)
                     .font(.subheadline)
@@ -281,7 +266,7 @@ struct NoticeCard<Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
         .background(color.opacity(0.15))
         .sweepitCard(padding: 0)
     }

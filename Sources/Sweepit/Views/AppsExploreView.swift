@@ -56,7 +56,7 @@ struct AppsExploreView: View {
             .font(.callout)
             .foregroundStyle(SweepitColor.muted)
             .padding(.horizontal, SweepitTokens.headingInset)
-            .padding(.top, -6)
+            .padding(.top, SweepitTokens.relatedGap - SweepitTokens.stackGap)
     }
 
     private func unusedSummary(_ unused: [InstalledApp]) -> some View {

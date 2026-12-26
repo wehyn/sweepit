@@ -2,7 +2,8 @@ import AppKit
 import SweepitCore
 import SwiftUI
 
-/// Live view of what the Mac is doing: processor, memory, power, transfers and the busiest apps.
+/// Live view of what the Mac is doing. The state of the whole Mac comes first and fits without scrolling;
+/// the apps behind it follow.
 struct MacStatusPageView: View {
     @Bindable var model: AppModel
 
@@ -13,9 +14,8 @@ struct MacStatusPageView: View {
                 Group {
                     cpuCard(snapshot.cpu)
                     memoryCard(snapshot.memory)
-                    AppMemoryList(usage: model.appUsage)
-                    systemCard(snapshot)
-                    BusiestAppsList(usage: model.appUsage)
+                    systemTiles(snapshot)
+                    AppUsageList(usage: model.appUsage)
                 }
                 .opacity(model.isLiveSnapshotStale ? 0.5 : 1)
             } else {
@@ -65,13 +65,12 @@ struct MacStatusPageView: View {
 
     private func memoryCard(_ memory: MemoryMetrics) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                header(
-                    title: "Memory",
-                    subtitle: "\(ByteFormatting.memory(from: memory.usedBytes)) of \(ByteFormatting.memoryCapacity(from: memory.totalBytes)) used"
-                )
-                StatusLabel(text: "\(memory.pressure.displayTitle) pressure", color: pressureTint(for: memory.pressure))
-            }
+            header(
+                title: "Memory",
+                subtitle: "\(memory.pressure.displayTitle) pressure, \(ByteFormatting.memoryCapacity(from: memory.totalBytes)) in total",
+                dot: pressureTint(for: memory.pressure),
+                value: ByteFormatting.memory(from: memory.usedBytes)
+            )
 
             MemoryBar(segments: [
                 (memory.appFraction, SweepitColor.live),
@@ -97,7 +96,7 @@ struct MacStatusPageView: View {
     }
 
     private func memoryLegend(_ label: String, bytes: Int64, color: Color? = nil, isWarning: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 if let color {
                     Circle().fill(color).frame(width: 6, height: 6)
@@ -119,64 +118,68 @@ struct MacStatusPageView: View {
 
     // MARK: - Power, heat and transfers
 
-    private func systemCard(_ snapshot: SystemMetricsSnapshot) -> some View {
-        RowGroup {
-            if let battery = snapshot.battery {
-                batteryRow(battery)
-                RowDivider(leading: SweepitTokens.cardPadding)
+    private func systemTiles(_ snapshot: SystemMetricsSnapshot) -> some View {
+        Grid(horizontalSpacing: SweepitTokens.cardGap, verticalSpacing: SweepitTokens.cardGap) {
+            GridRow {
+                SystemTile(
+                    title: "Temperature",
+                    symbol: "thermometer.medium",
+                    value: snapshot.chipTemperature.map(temperature) ?? snapshot.thermal.displayTitle,
+                    detail: thermalDescription(for: snapshot.thermal),
+                    dot: thermalTint(for: snapshot.thermal)
+                )
+                .help(snapshot.chipTemperature == nil ? "" : "Hottest part of the chip")
+                .gridCellColumns(snapshot.battery == nil ? 2 : 1)
+                if let battery = snapshot.battery {
+                    SystemTile(
+                        title: "Battery",
+                        symbol: "battery.100percent",
+                        value: "\(battery.chargePercent)%",
+                        detail: batteryDescription(for: battery),
+                        dot: batteryWarning(for: battery)
+                    )
+                    .help(battery.powerWatts.map { String(format: "%.1f W", $0) } ?? "")
+                }
             }
-            PanelRow(title: "Temperature", subtitle: thermalDescription(for: snapshot.thermal)) {
-                EmptyView()
-            } trailing: {
-                StatusLabel(text: snapshot.thermal.displayTitle, color: thermalTint(for: snapshot.thermal))
-            }
-            RowDivider(leading: SweepitTokens.cardPadding)
-            PanelRow(
-                title: "Network",
-                subtitle: "Down \(rate(snapshot.network.downloadBytesPerSec)), up \(rate(snapshot.network.uploadBytesPerSec))"
-            ) {
-                EmptyView()
-            } trailing: {
-                EmptyView()
-            }
-            RowDivider(leading: SweepitTokens.cardPadding)
-            PanelRow(
-                title: "Disk activity",
-                subtitle: "Reading \(rate(snapshot.diskIO.readBytesPerSec)), writing \(rate(snapshot.diskIO.writeBytesPerSec))"
-            ) {
-                EmptyView()
-            } trailing: {
-                EmptyView()
+            GridRow {
+                SystemTile(
+                    title: "Network",
+                    symbol: "network",
+                    value: "\(rate(snapshot.network.downloadBytesPerSec)) down",
+                    detail: "\(rate(snapshot.network.uploadBytesPerSec)) up"
+                )
+                SystemTile(
+                    title: "Disk",
+                    symbol: "internaldrive",
+                    value: "\(rate(snapshot.diskIO.readBytesPerSec)) read",
+                    detail: "\(rate(snapshot.diskIO.writeBytesPerSec)) written"
+                )
             }
         }
-        .monospacedDigit()
-    }
-
-    private func batteryRow(_ battery: BatteryMetrics) -> some View {
-        VStack(spacing: 8) {
-            header(title: "Battery", subtitle: batteryDescription(for: battery), value: "\(battery.chargePercent)%")
-            LevelBar(fraction: Double(battery.chargePercent) / 100, color: batteryTint(for: battery))
-        }
-        .padding(.horizontal, SweepitTokens.cardPadding)
-        .padding(.vertical, 11)
     }
 
     // MARK: - Shared parts
 
-    private func header(title: String, subtitle: String, value: String? = nil, valueColor: Color = .primary) -> some View {
+    private func header(title: String, subtitle: String, dot: Color? = nil, value: String, valueColor: Color = .primary) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.body.weight(.medium))
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(SweepitColor.muted)
+                    .font(.headline)
+                HStack(spacing: 6) {
+                    if let dot { StatusDot(color: dot) }
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(SweepitColor.muted)
+                }
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let value {
-                RowValue(text: value).foregroundStyle(valueColor)
-            }
+            Text(value)
+                .font(.title.weight(.semibold))
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .fixedSize()
+                .rollingNumber(value)
         }
         .monospacedDigit()
         .accessibilityElement(children: .combine)
@@ -185,6 +188,13 @@ struct MacStatusPageView: View {
     private func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
     private func rate(_ bytesPerSecond: Double) -> String { ByteFormatting.rate(bytesPerSecond: bytesPerSecond) }
+
+    /// In Celsius or Fahrenheit, whichever the user's region settings ask for.
+    private func temperature(_ celsius: Double) -> String {
+        Measurement(value: celsius, unit: UnitTemperature.celsius).formatted(
+            .measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(0)))
+        )
+    }
 
     // MARK: - Levels
 
@@ -218,26 +228,22 @@ struct MacStatusPageView: View {
         switch thermal {
         case .nominal: "Within normal limits"
         case .fair: "Slightly warm"
-        case .serious: "Hot, so your Mac may slow down"
-        case .critical: "Too hot, your Mac needs to cool down"
+        case .serious: "Your Mac may slow down"
+        case .critical: "Your Mac must cool down"
         }
     }
 
-    private func batteryTint(for battery: BatteryMetrics) -> Color {
-        if battery.isCharging { return SweepitColor.live }
-        if battery.chargePercent <= 10 { return SweepitColor.critical }
-        return battery.chargePercent <= 20 ? SweepitColor.review : SweepitColor.live
+    /// Only a low battery needs a colour.
+    private func batteryWarning(for battery: BatteryMetrics) -> Color? {
+        guard !battery.isCharging, battery.chargePercent <= 20 else { return nil }
+        return battery.chargePercent <= 10 ? SweepitColor.critical : SweepitColor.review
     }
 
     private func batteryDescription(for battery: BatteryMetrics) -> String {
-        var parts = [battery.isCharging ? "Charging" : battery.isPluggedIn ? "Plugged in" : "On battery power"]
         if let minutes = battery.timeRemainingMinutes {
-            parts.append(duration(minutes: minutes) + (battery.isCharging ? " until full" : " left"))
+            return duration(minutes: minutes) + (battery.isCharging ? " until full" : " left")
         }
-        if let watts = battery.powerWatts {
-            parts.append(String(format: "%.1f W", watts))
-        }
-        return parts.joined(separator: " · ")
+        return battery.isCharging ? "Charging" : battery.isPluggedIn ? "Plugged in" : "On battery power"
     }
 
     private func duration(minutes: Int) -> String {
@@ -245,19 +251,48 @@ struct MacStatusPageView: View {
     }
 }
 
-/// Coloured dot with plain text, so the level never depends on colour alone.
-private struct StatusLabel: View {
-    let text: String
+/// Always beside text, so the level never depends on colour alone.
+private struct StatusDot: View {
     let color: Color
 
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(text)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
+        Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
+    }
+}
+
+/// One reading: what it is, the value, and a line of context.
+private struct SystemTile: View {
+    let title: String
+    let symbol: String
+    let value: String
+    let detail: String
+    var dot: Color?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).accessibilityHidden(true)
+                Text(title)
+            }
+            .font(.subheadline)
+            .foregroundStyle(SweepitColor.muted)
+            .padding(.bottom, 4)
+            HStack(spacing: 6) {
+                if let dot { StatusDot(color: dot) }
+                Text(value)
+                    .font(.title3.weight(.semibold))
+                    .rollingNumber(value)
+            }
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(SweepitColor.muted)
         }
-        .fixedSize()
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, SweepitTokens.cardPadding)
+        .padding(.vertical, 12)
+        .sweepitCard(padding: 0)
         .accessibilityElement(children: .combine)
     }
 }

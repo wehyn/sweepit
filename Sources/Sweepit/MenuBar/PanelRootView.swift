@@ -6,7 +6,6 @@ import SwiftUI
 struct PanelRootView: View {
     @Bindable var model: AppModel
 
-    @State private var scrolledTitle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -18,7 +17,6 @@ struct PanelRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .panelBar(edge: .top) { toolbar }
-        .overlay(alignment: .top) { if hasFixedTitle { toolbarTitle } }
         .panelBar(edge: .bottom) {
             if model.showsActionBar {
                 ActionBarView(model: model)
@@ -28,9 +26,6 @@ struct PanelRootView: View {
         }
         .smoothly(model.page)
         .smoothly(model.showsActionBar)
-        .onPreferenceChange(ToolbarTitleKey.self) { title in
-            Task { @MainActor in scrolledTitle = title }
-        }
         .sheet(item: $model.cleanPlan) { plan in
             CleanConfirmationSheet(
                 plan: plan,
@@ -75,23 +70,6 @@ struct PanelRootView: View {
         }
         .padding(.horizontal, SweepitTokens.outerPadding)
         .frame(height: SweepitTokens.toolbarHeight)
-        .overlay { if !hasFixedTitle { toolbarTitle } }
-    }
-
-    /// Pages whose title is always in the toolbar. It is drawn over the bar, not in it: with text
-    /// inside, macOS rules a line under the bar, which should only appear once a page has scrolled.
-    private var hasFixedTitle: Bool { model.page == .home || model.page == .settings }
-
-    private var toolbarTitle: some View {
-        Text(model.page == .home ? "Sweepit" : scrolledTitle)
-            .font(.headline)
-            .lineLimit(1)
-            .contentTransition(.opacity)
-            .smoothly(scrolledTitle)
-            .padding(.horizontal, 100)
-            .frame(height: SweepitTokens.toolbarHeight)
-            .allowsHitTesting(false)
-            .accessibilityHidden(model.page != .home)
     }
 
     private var canRefresh: Bool {

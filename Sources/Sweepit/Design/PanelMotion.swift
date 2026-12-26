@@ -5,6 +5,8 @@ enum PanelMotion {
     static let smooth = Animation.smooth(duration: 0.32)
     /// Hover and press feedback, which has to feel immediate.
     static let quick = Animation.easeOut(duration: 0.12)
+    /// Controls that appear under the pointer. A spring, so leaving halfway turns around without a jump.
+    static let reveal = Animation.smooth(duration: 0.24)
 }
 
 private struct SmoothAnimation<Value: Equatable>: ViewModifier {
