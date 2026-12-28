@@ -3,10 +3,6 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        UpdateManager.shared.gate.cleaning ? .terminateCancel : .terminateNow
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Keep Sweepit strictly menu-bar-only with no Dock icon or main window.
         NSApp.setActivationPolicy(.accessory)
