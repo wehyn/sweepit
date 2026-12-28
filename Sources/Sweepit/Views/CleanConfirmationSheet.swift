@@ -77,8 +77,19 @@ struct CleanConfirmationSheet: View {
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
                         pathPickerRow(child, picker: picker)
                     }
+                } else if plan.items.isEmpty, !plan.conflicts.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Everything selected is in use")
+                            .font(.body.weight(.medium))
+                        Text("Close the owning apps, then open Clean again to include these items.")
+                            .font(.subheadline)
+                            .foregroundStyle(SweepitColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(SweepitTokens.cardPadding)
                 } else {
-                    ForEach(Array(plan.visibleItems.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
                         itemHeader(item)
                         // Not in one view with the header, so only the rows on screen are built.
@@ -108,21 +119,17 @@ struct CleanConfirmationSheet: View {
                     .frame(maxWidth: .infinity)
             }
             .panelButton(.primary)
-            .disabled(isCleaning || plan.visibleTargetCount == 0)
+            .disabled(isCleaning || plan.targetCount == 0)
             .keyboardShortcut(.defaultAction)
         }
     }
 
     private var runningAppBanner: some View {
-        let names = Array(Set(plan.conflicts.map(\.displayName))).sorted()
-        let appList = names.prefix(3).joined(separator: ", ")
-        let suffix = names.count > 3 ? " and \(names.count - 3) more" : ""
-
         return NoticeCard(
             systemImage: "exclamationmark",
             color: SweepitColor.review,
             title: "Items in use hidden",
-            message: "Close \(appList)\(suffix), then open Clean again to include those items."
+            message: "Some selected items belong to apps that are currently open. Close those apps, then open Clean again to include them."
         ) { EmptyView() }
     }
 
@@ -248,27 +255,26 @@ struct CleanConfirmationSheet: View {
     }
 
     private var countText: String {
-        let count = plan.visibleTargetCount
+        if plan.items.isEmpty, !plan.conflicts.isEmpty { return "No available items" }
+        let count = plan.targetCount
         return count == 1 ? "1 file or folder" : "All \(count) files and folders"
     }
 
     private var titleText: String {
-        let size = ByteFormatting.string(from: plan.visibleTotalBytes)
+        if plan.items.isEmpty, !plan.conflicts.isEmpty { return "Nothing available to clean" }
+        let size = ByteFormatting.string(from: plan.totalBytes)
         guard let context else { return "Clean \(size)?" }
         return "\(context.title), \(size)"
     }
 
     private var subtitleText: String {
         var sentences: [String] = []
-        let visibleItems = plan.visibleItems
-        let visibleBytesToTrash = plan.visibleBytesToTrash
-        let visibleBytesDeletedForGood = plan.visibleTotalBytes - visibleBytesToTrash
-        if visibleBytesDeletedForGood > 0 {
-            let trashNote = visibleItems.contains(where: \.isTrash) ? ", including everything in the Trash" : ""
-            sentences.append("\(ByteFormatting.string(from: visibleBytesDeletedForGood)) is deleted for good\(trashNote).")
+        if plan.bytesDeletedForGood > 0 {
+            let trashNote = plan.emptiesTrash ? ", including everything in the Trash" : ""
+            sentences.append("\(ByteFormatting.string(from: plan.bytesDeletedForGood)) is deleted for good\(trashNote).")
         }
-        if visibleBytesToTrash > 0 {
-            sentences.append("\(ByteFormatting.string(from: visibleBytesToTrash)) goes to the Trash and takes up space until you empty it.")
+        if plan.bytesToTrash > 0 {
+            sentences.append("\(ByteFormatting.string(from: plan.bytesToTrash)) goes to the Trash and takes up space until you empty it.")
         }
         return sentences.joined(separator: " ")
     }

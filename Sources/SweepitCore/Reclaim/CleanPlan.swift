@@ -16,15 +16,27 @@ public struct CleanPlan: Identifiable, Equatable, Sendable {
         conflicts: [RunningAppConflict] = []
     ) {
         self.id = id
-        self.items = items
+        // Remove targets that were already in use when the user opened Clean. The plan must remain
+        // exactly what the confirmation sheet shows, even if an app closes before execution starts.
+        self.items = Self.itemsExcludingConflicts(items, conflicts: conflicts)
         self.trashReviewItems = trashReviewItems
         self.conflicts = conflicts
     }
 
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
-    /// The part of the plan that is safe to show while the owning apps remain open.
-    /// The original `items` stay fixed for execution and for the running-app safety check.
-    public var visibleItems: [ScanItem] {
+    public var bytesToTrash: Int64 { items.bytesToTrash(trashReviewItems: trashReviewItems) }
+    public var bytesDeletedForGood: Int64 { totalBytes - bytesToTrash }
+    public var targetCount: Int { items.reduce(0) { $0 + $1.targetPaths.count } }
+    public var emptiesTrash: Bool { items.contains(where: \.isTrash) }
+    public var requiresAdmin: Bool { items.contains(where: \.requiresAdmin) }
+
+    public var options: ReclaimOptions {
+        ReclaimOptions(trashReviewItems: trashReviewItems, skipRunningApps: true)
+    }
+
+    private static func itemsExcludingConflicts(
+        _ items: [ScanItem], conflicts: [RunningAppConflict]
+    ) -> [ScanItem] {
         guard !conflicts.isEmpty else { return items }
 
         return items.compactMap { item in
@@ -37,19 +49,6 @@ public struct CleanPlan: Identifiable, Equatable, Sendable {
             guard !children.isEmpty else { return nil }
             return item.keeping(children)
         }
-    }
-
-    public var visibleTotalBytes: Int64 { visibleItems.reduce(0) { $0 + $1.bytes } }
-    public var visibleBytesToTrash: Int64 { visibleItems.bytesToTrash(trashReviewItems: trashReviewItems) }
-    public var visibleTargetCount: Int { visibleItems.reduce(0) { $0 + $1.targetPaths.count } }
-    public var bytesToTrash: Int64 { items.bytesToTrash(trashReviewItems: trashReviewItems) }
-    public var bytesDeletedForGood: Int64 { totalBytes - bytesToTrash }
-    public var targetCount: Int { items.reduce(0) { $0 + $1.targetPaths.count } }
-    public var emptiesTrash: Bool { items.contains(where: \.isTrash) }
-    public var requiresAdmin: Bool { items.contains(where: \.requiresAdmin) }
-
-    public var options: ReclaimOptions {
-        ReclaimOptions(trashReviewItems: trashReviewItems, skipRunningApps: true)
     }
 }
 

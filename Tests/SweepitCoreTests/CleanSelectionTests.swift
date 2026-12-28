@@ -181,9 +181,8 @@ struct CleanPlanTests {
     func hidesOpenLeaf() {
         let plan = CleanPlan(items: [safe, review], trashReviewItems: true, conflicts: [conflict("safe")])
 
-        #expect(plan.items.map(\.id) == ["safe", "review"])
-        #expect(plan.visibleItems.map(\.id) == ["review"])
-        #expect(plan.visibleTargetCount == 1)
+        #expect(plan.items.map(\.id) == ["review"])
+        #expect(plan.targetCount == 1)
     }
 
     @Test("Keeps non-conflicted children in a grouped target")
@@ -194,7 +193,7 @@ struct CleanPlanTests {
             conflicts: [conflict("group", childID: "a")]
         )
 
-        let visible = try #require(plan.visibleItems.first)
+        let visible = try #require(plan.items.first)
         #expect(visible.id == group.id)
         #expect(visible.children.map(\.id) == ["b"])
         #expect(visible.targetPaths == ["/b"])
@@ -209,16 +208,16 @@ struct CleanPlanTests {
             conflicts: [conflict("group", childID: "a"), conflict("group", childID: "b")]
         )
 
-        #expect(plan.visibleItems.isEmpty)
-        #expect(plan.visibleTargetCount == 0)
+        #expect(plan.items.isEmpty)
+        #expect(plan.targetCount == 0)
     }
 
     @Test("Leaves a plan unchanged when no app is in use")
     func leavesPlanWithoutConflicts() {
         let plan = CleanPlan(items: [safe, group], trashReviewItems: true)
 
-        #expect(plan.visibleItems == plan.items)
-        #expect(plan.visibleTotalBytes == plan.totalBytes)
+        #expect(plan.items == [safe, group])
+        #expect(plan.totalBytes == safe.bytes + group.bytes)
     }
 
     @Test("Splits what goes to the Trash from what is deleted for good")

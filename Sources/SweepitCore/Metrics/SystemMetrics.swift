@@ -327,6 +327,19 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
     }
 }
 
+/// Lightweight live reading used by the menu bar when it only needs RAM and CPU.
+public struct MemoryAndCPUReading: Equatable, Sendable {
+    public let timestamp: Date
+    public let memory: MemoryMetrics
+    public let cpuPercent: Double
+
+    public init(timestamp: Date, memory: MemoryMetrics, cpuPercent: Double) {
+        self.timestamp = timestamp
+        self.memory = memory
+        self.cpuPercent = min(100, max(0, cpuPercent.isFinite ? cpuPercent : 0))
+    }
+}
+
 /// Pure, deterministic math helpers for live metrics delta calculations and history management.
 public enum MetricsMath {
     public struct CPUPercentages: Equatable, Sendable {

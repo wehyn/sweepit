@@ -57,11 +57,14 @@ struct SettingsPageView: View {
                 return "—%"
             }
         case .memoryUsed:
-            return model.liveSnapshot.map { ByteFormatting.memory(from: $0.memory.usedBytes) } ?? "—"
+            return model.liveMemoryMetrics.map { ByteFormatting.memory(from: $0.usedBytes) } ?? "—"
         case .memoryAndCPU:
-            if let snapshot = model.liveSnapshot {
-                let memory = ByteFormatting.memory(from: snapshot.memory.usedBytes)
-                return "\(memory) · \(Int(snapshot.cpu.totalPercent.rounded()))%"
+            if let memory = model.liveMemoryMetrics {
+                let label = ByteFormatting.memory(from: memory.usedBytes)
+                if let cpu = model.liveCPUPercent {
+                    return "\(label) · \(Int(cpu.rounded()))%"
+                }
+                return "\(label) · —%"
             }
             return "— · —%"
         }

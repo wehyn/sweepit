@@ -259,6 +259,50 @@ public actor MetricsMonitor {
         }
     }
 
+    /// Streams only the RAM footprint and total CPU percentage for the menu bar.
+    /// It avoids the network, disk, battery and thermal readers used by full status snapshots.
+    public nonisolated func memoryAndCPU(
+        interval: Duration = .milliseconds(3000),
+        initialWarmup: Duration = .milliseconds(250)
+    ) -> AsyncStream<MemoryAndCPUReading> {
+        let readTicks = self.sampler.readers.cpuTicks
+        let readMemory: @Sendable () -> MemoryMetrics = { NativeMetricReaders.readMemory() }
+        let tolerance = min(.milliseconds(500), interval / 4)
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let producer = Task.detached(priority: .utility) {
+                var baseline = readTicks()
+                do {
+                    if initialWarmup > .zero {
+                        try await Task.sleep(for: initialWarmup)
+                    }
+                    while !Task.isCancelled {
+                        let current = readTicks()
+                        let cpuPercent: Double
+                        if let current {
+                            cpuPercent = baseline.map {
+                                MetricsMath.cpuPercentages(previous: $0, current: current).total
+                            } ?? 0
+                            baseline = current
+                        } else {
+                            cpuPercent = 0
+                        }
+                        continuation.yield(MemoryAndCPUReading(
+                            timestamp: Date(), memory: readMemory(), cpuPercent: cpuPercent
+                        ))
+                        try await Task.sleep(for: interval, tolerance: tolerance)
+                    }
+                } catch {
+                    // Cancelled while sleeping.
+                }
+                continuation.finish()
+            }
+
+            continuation.onTermination = { _ in
+                producer.cancel()
+            }
+        }
+    }
+
     /// Captures a single live delta snapshot using an isolated sampler so it never
     /// disturbs an active streaming session's delta baselines.
     public func sampleOnce(warmup: Duration = .milliseconds(200)) async -> SystemMetricsSnapshot {

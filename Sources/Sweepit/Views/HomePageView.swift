@@ -220,10 +220,23 @@ struct HomePageView: View {
         }
     }
 
-    /// CPU load is kept up to date here only while the menu bar shows it; otherwise it would be stale.
+    /// The selected menu-bar metric is kept live while the panel is closed.
     private var macStatusSubtitle: String {
-        guard model.menuBarMetric == .cpuLoad, let cpu = model.liveCPUPercent else { return "CPU and memory" }
-        return "CPU \(Int(cpu.rounded()))%"
+        switch model.menuBarMetric {
+        case .cpuLoad:
+            if let cpu = model.liveCPUPercent { return "CPU \(Int(cpu.rounded()))%" }
+        case .memoryUsed:
+            if let memory = model.liveMemoryMetrics {
+                return "RAM \(ByteFormatting.memory(from: memory.usedBytes))"
+            }
+        case .memoryAndCPU:
+            if let memory = model.liveMemoryMetrics, let cpu = model.liveCPUPercent {
+                return "RAM \(ByteFormatting.memory(from: memory.usedBytes)) · CPU \(Int(cpu.rounded()))%"
+            }
+        case .freeSpace, .reclaimable:
+            break
+        }
+        return "CPU and memory"
     }
 }
 
