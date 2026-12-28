@@ -47,15 +47,26 @@ struct SettingsPageView: View {
     private func previewValue(for metric: MenuBarMetric) -> String {
         switch metric {
         case .freeSpace:
-            ByteFormatting.compactMenuBar(from: model.volume.availableBytes)
+            return ByteFormatting.compactMenuBar(from: model.volume.availableBytes)
         case .reclaimable:
-            model.selectedSizeLabel
+            return model.selectedSizeLabel
         case .cpuLoad:
             if let cpu = model.liveCPUPercent {
-                "\(Int(cpu.rounded()))%"
+                return "\(Int(cpu.rounded()))%"
             } else {
-                "—%"
+                return "—%"
             }
+        case .memoryUsed:
+            return model.liveMemoryMetrics.map { ByteFormatting.memory(from: $0.usedBytes) } ?? "—"
+        case .memoryAndCPU:
+            if let memory = model.liveMemoryMetrics {
+                let label = ByteFormatting.memory(from: memory.usedBytes)
+                if let cpu = model.liveCPUPercent {
+                    return "\(label) · \(Int(cpu.rounded()))%"
+                }
+                return "\(label) · —%"
+            }
+            return "— · —%"
         }
     }
 

@@ -64,8 +64,10 @@ final class AppModel {
 
     // Live system health telemetry (Milestone 4).
     static let maxMetricsHistoryCount = 60
-    /// Read only while the Mac status page is open.
+    /// The full snapshot used by the Mac status page. RAM and CPU menu-bar modes use the lighter
+    /// `liveMemoryMetrics` and `liveCPUPercent` readings while the panel is closed.
     var liveSnapshot: SystemMetricsSnapshot?
+    private(set) var liveMemoryMetrics: MemoryMetrics?
     /// `true` after the Mac status page was closed for a while, until the next reading arrives.
     private(set) var isLiveSnapshotStale = false
     /// Total CPU load for the menu bar, also read while the panel is closed.
@@ -104,7 +106,8 @@ final class AppModel {
 
     private enum MetricsPollingMode: Equatable {
         case paused
-        case background
+        case backgroundCPU
+        case backgroundMemoryCPU
         case active
     }
 
@@ -188,7 +191,7 @@ final class AppModel {
 
         if fdaStatus == .granted { forgetFDABannerDismissal() }
 
-        // Start lightweight background polling immediately if menu bar is configured to CPU load.
+        // Start lightweight background polling immediately for a live CPU or RAM menu-bar metric.
         updateMetricsPolling()
         reloadOperationHistory()
         loadHistory()
@@ -277,15 +280,26 @@ final class AppModel {
     var menuBarLabel: String {
         switch menuBarMetric {
         case .freeSpace:
-            ByteFormatting.compactMenuBar(from: volume.availableBytes)
+            return ByteFormatting.compactMenuBar(from: volume.availableBytes)
         case .reclaimable:
-            selectedSizeLabel
+            return selectedSizeLabel
         case .cpuLoad:
             if let cpu = liveCPUPercent {
-                "\(Int(cpu.rounded()))%"
+                return "\(Int(cpu.rounded()))%"
             } else {
-                "—%"
+                return "—%"
             }
+        case .memoryUsed:
+            return liveMemoryMetrics.map { ByteFormatting.memory(from: $0.usedBytes) } ?? "—"
+        case .memoryAndCPU:
+            if let memory = liveMemoryMetrics {
+                let label = ByteFormatting.memory(from: memory.usedBytes)
+                if let cpu = liveCPUPercent {
+                    return "\(label) · \(Int(cpu.rounded()))%"
+                }
+                return "\(label) · —%"
+            }
+            return "— · —%"
         }
     }
 
@@ -298,6 +312,8 @@ final class AppModel {
             return min(1, Double(selectionTotals.bytes) / Double(volume.totalBytes))
         case .cpuLoad:
             return min(1, max(0, (liveCPUPercent ?? 0) / 100))
+        case .memoryUsed, .memoryAndCPU:
+            return liveMemoryMetrics?.usedFraction ?? 0
         }
     }
 
@@ -346,17 +362,18 @@ final class AppModel {
         }
     }
 
-    /// Settings previews the CPU menu bar readout, which needs one sample when nothing is polling.
+    /// Settings shows all menu-bar choices, so take one full reading even when the selected metric's
+    /// lighter background stream is already active.
     func fetchOneShotLivePreviewIfNeeded() {
-        guard activePollingMode == .paused else { return }
         previewSampleTask?.cancel()
-        let percents = metricsMonitor.cpuPercents()
+        let monitor = metricsMonitor
         previewSampleTask = Task { [weak self] in
-            for await percent in percents {
-                guard !Task.isCancelled else { return }
-                self?.liveCPUPercent = percent
-                return
+            let snapshot = await monitor.sampleOnce(warmup: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            if self.liveSnapshot.map({ !$0.isRecent(now: Date()) }) ?? true {
+                self.isLiveSnapshotStale = true
             }
+            self.ingestLiveSnapshot(snapshot, appendToHistory: false)
         }
     }
 
@@ -365,7 +382,9 @@ final class AppModel {
         if isPanelVisible && page == .macStatus {
             desired = .active
         } else if menuBarMetric == .cpuLoad {
-            desired = .background
+            desired = .backgroundCPU
+        } else if menuBarMetric == .memoryUsed || menuBarMetric == .memoryAndCPU {
+            desired = .backgroundMemoryCPU
         } else {
             desired = .paused
         }
@@ -379,7 +398,7 @@ final class AppModel {
         guard desired != .paused else { return }
         previewSampleTask?.cancel()
 
-        if desired == .background {
+        if desired == .backgroundCPU {
             let percents = metricsMonitor.cpuPercents()
             metricsTask = Task { [weak self] in
                 for await percent in percents {
@@ -390,7 +409,22 @@ final class AppModel {
             return
         }
 
-        isLiveSnapshotStale = liveSnapshot.map { !$0.isRecent(now: Date()) } ?? false
+        if desired == .backgroundMemoryCPU {
+            let readings = metricsMonitor.memoryAndCPU(interval: .seconds(3), initialWarmup: .milliseconds(250))
+            metricsTask = Task { [weak self] in
+                for await reading in readings {
+                    guard !Task.isCancelled, let self else { return }
+                    self.liveMemoryMetrics = reading.memory
+                    if let cpuPercent = reading.cpuPercent {
+                        self.liveCPUPercent = cpuPercent
+                    }
+                }
+            }
+            return
+        }
+
+        let snapshotIsStale = liveSnapshot.map { !$0.isRecent(now: Date()) } ?? true
+        isLiveSnapshotStale = isLiveSnapshotStale || snapshotIsStale
         let warmup: Duration = liveSnapshot == nil ? .milliseconds(250) : .milliseconds(150)
         let snapshots = metricsMonitor.snapshots(interval: .milliseconds(1500), initialWarmup: warmup)
         metricsTask = Task { [weak self] in
@@ -401,14 +435,16 @@ final class AppModel {
         }
     }
 
-    private func ingestLiveSnapshot(_ snapshot: SystemMetricsSnapshot) {
+    private func ingestLiveSnapshot(_ snapshot: SystemMetricsSnapshot, appendToHistory: Bool = true) {
+        liveSnapshot = snapshot
+        liveMemoryMetrics = snapshot.memory
+        liveCPUPercent = snapshot.cpu.totalPercent
+        guard appendToHistory else { return }
         if isLiveSnapshotStale {
             // The chart starts again, so it doesn't join readings from before and after a gap.
             isLiveSnapshotStale = false
             cpuHistory = []
         }
-        liveSnapshot = snapshot
-        liveCPUPercent = snapshot.cpu.totalPercent
         cpuHistory = MetricsMath.appendRolling(
             snapshot.cpu.totalPercent,
             to: cpuHistory,

@@ -31,10 +31,6 @@ struct CleanConfirmationSheet: View {
 
     @State private var copied = false
 
-    private var conflictByItemID: [String: [RunningAppConflict]] {
-        Dictionary(grouping: plan.conflicts, by: \.itemID)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
@@ -81,6 +77,17 @@ struct CleanConfirmationSheet: View {
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
                         pathPickerRow(child, picker: picker)
                     }
+                } else if plan.items.isEmpty, !plan.conflicts.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Everything selected is in use")
+                            .font(.body.weight(.medium))
+                        Text("Close the owning apps, then open Clean again to include these items.")
+                            .font(.subheadline)
+                            .foregroundStyle(SweepitColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(SweepitTokens.cardPadding)
                 } else {
                     ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
@@ -119,19 +126,18 @@ struct CleanConfirmationSheet: View {
 
     private var runningAppBanner: some View {
         let names = Array(Set(plan.conflicts.map(\.displayName))).sorted()
-        let appList = names.prefix(3).joined(separator: ", ")
+        let targetList = names.prefix(3).joined(separator: ", ")
         let suffix = names.count > 3 ? " and \(names.count - 3) more" : ""
 
         return NoticeCard(
             systemImage: "exclamationmark",
             color: SweepitColor.review,
-            title: "Some items are in use",
-            message: "\(appList)\(suffix) \(names.count == 1 ? "is" : "are") open and will be skipped, so less may be cleaned."
+            title: "Items in use hidden",
+            message: "In use: \(targetList)\(suffix). Close the owning apps or processes, then open Clean again to include them."
         ) { EmptyView() }
     }
 
     private func itemHeader(_ item: ScanItem) -> some View {
-        let itemConflicts = conflictByItemID[item.id] ?? []
         let badge = riskBadge(for: item)
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -142,10 +148,6 @@ struct CleanConfirmationSheet: View {
                 BadgeText(badge.label, color: badge.color)
                 if item.requiresAdmin {
                     BadgeText("Admin", systemImage: "lock.fill", color: SweepitColor.manual)
-                }
-                if !itemConflicts.isEmpty {
-                    let skipsAll = item.children.isEmpty || itemConflicts.count == item.children.count
-                    BadgeText(skipsAll ? "Open, will skip" : "\(itemConflicts.count) open", color: SweepitColor.review)
                 }
                 Spacer(minLength: 4)
                 RowValue(text: ByteFormatting.string(from: item.bytes))
@@ -165,21 +167,18 @@ struct CleanConfirmationSheet: View {
     private struct Target: Identifiable {
         let path: String
         var bytes: Int64?
-        var isOpen = false
         var id: String { path }
     }
 
     private func targets(of item: ScanItem) -> [Target] {
         guard !item.children.isEmpty else { return item.targetPaths.map { Target(path: $0) } }
-        let openIDs = Set((conflictByItemID[item.id] ?? []).compactMap(\.childID))
-        return item.children.map { Target(path: $0.path, bytes: $0.bytes, isOpen: openIDs.contains($0.id)) }
+        return item.children.map { Target(path: $0.path, bytes: $0.bytes) }
     }
 
     private func targetRow(_ target: Target) -> some View {
         HStack(spacing: 8) {
             pathText(target.path)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if target.isOpen { BadgeText("Open", color: SweepitColor.review) }
             if let bytes = target.bytes {
                 Text(ByteFormatting.adaptive(from: bytes))
                     .font(.subheadline)
@@ -254,17 +253,20 @@ struct CleanConfirmationSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(copied ? "Copied" : "Copy Plan") { copyPlanToPasteboard() }
                 .linkButton()
+                .disabled(plan.targetCount == 0)
                 .fixedSize()
                 .help("Copy the full list of paths")
         }
     }
 
     private var countText: String {
+        if plan.items.isEmpty, !plan.conflicts.isEmpty { return "No available items" }
         let count = plan.targetCount
         return count == 1 ? "1 file or folder" : "All \(count) files and folders"
     }
 
     private var titleText: String {
+        if plan.items.isEmpty, !plan.conflicts.isEmpty { return "Nothing available to clean" }
         let size = ByteFormatting.string(from: plan.totalBytes)
         guard let context else { return "Clean \(size)?" }
         return "\(context.title), \(size)"

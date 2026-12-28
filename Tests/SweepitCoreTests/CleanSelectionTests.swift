@@ -141,6 +141,25 @@ struct CleanSelectionTests {
         #expect(selectedIDs(selection) == ["safe", "group"])
     }
 
+    @Test("Confirming a clean unticks a Trash hidden by an in-use conflict")
+    func confirmUnticksHiddenTrash() {
+        var selection = scanned()
+        selection.toggle(trash)
+        let plan = CleanPlan(
+            items: selection.items(in: everything),
+            trashReviewItems: true,
+            conflicts: [RunningAppConflict(
+                itemID: ScanItem.trashItemID,
+                matchedBundleID: "com.example.process",
+                displayName: "Example process"
+            )]
+        )
+
+        #expect(plan.items.map(\.id) == ["safe", "group"])
+        selection.didConfirm(plan)
+        #expect(!selection.itemIDs.contains(ScanItem.trashItemID))
+    }
+
     @Test("Only a complete scan drops items that are gone")
     func pruning() {
         var selection = scanned()
@@ -167,6 +186,58 @@ struct CleanSelectionTests {
 struct CleanPlanTests {
     private let admin = item("admin", .review, 1_000, requiresAdmin: true)
     private let project = item("project", .review, 10, alwaysMovesToTrash: true)
+
+    private func conflict(_ itemID: String, childID: String? = nil) -> RunningAppConflict {
+        RunningAppConflict(
+            itemID: itemID,
+            childID: childID,
+            matchedBundleID: "com.example.open",
+            displayName: "Example"
+        )
+    }
+
+    @Test("Hides a leaf target owned by an open app")
+    func hidesOpenLeaf() {
+        let plan = CleanPlan(items: [safe, review], trashReviewItems: true, conflicts: [conflict("safe")])
+
+        #expect(plan.items.map(\.id) == ["review"])
+        #expect(plan.targetCount == 1)
+    }
+
+    @Test("Keeps non-conflicted children in a grouped target")
+    func keepsClosedChildren() throws {
+        let plan = CleanPlan(
+            items: [group],
+            trashReviewItems: true,
+            conflicts: [conflict("group", childID: "a")]
+        )
+
+        let visible = try #require(plan.items.first)
+        #expect(visible.id == group.id)
+        #expect(visible.children.map(\.id) == ["b"])
+        #expect(visible.targetPaths == ["/b"])
+        #expect(visible.bytes == 20)
+    }
+
+    @Test("Removes a grouped target when every child is in use")
+    func hidesOpenGroup() {
+        let plan = CleanPlan(
+            items: [group],
+            trashReviewItems: true,
+            conflicts: [conflict("group", childID: "a"), conflict("group", childID: "b")]
+        )
+
+        #expect(plan.items.isEmpty)
+        #expect(plan.targetCount == 0)
+    }
+
+    @Test("Leaves a plan unchanged when no app is in use")
+    func leavesPlanWithoutConflicts() {
+        let plan = CleanPlan(items: [safe, group], trashReviewItems: true)
+
+        #expect(plan.items == [safe, group])
+        #expect(plan.totalBytes == safe.bytes + group.bytes)
+    }
 
     @Test("Splits what goes to the Trash from what is deleted for good")
     func split() {
