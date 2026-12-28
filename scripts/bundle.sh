@@ -21,7 +21,7 @@ fi
   echo "SWEEPIT_VERSION must be a semantic version such as 0.8.0" >&2
   exit 1
 }
-[[ "$BUILD" =~ ^[0-9]+$ ]] || {
+[[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || {
   echo "SWEEPIT_BUILD must be a numeric build number" >&2
   exit 1
 }
@@ -34,14 +34,26 @@ if [[ -z "$IDENTITY" ]]; then
   IDENTITY="$(git -C "$ROOT" config sweepit.signIdentity 2>/dev/null || true)"
 fi
 IDENTITY="${IDENTITY:--}"
+SWEEPIT_APPCAST_URL="${SWEEPIT_APPCAST_URL:-}"
+SWEEPIT_ED25519_PUBLIC_KEY="${SWEEPIT_ED25519_PUBLIC_KEY:-}"
+if [[ -n "$SWEEPIT_APPCAST_URL$SWEEPIT_ED25519_PUBLIC_KEY" ]]; then
+  [[ "$SWEEPIT_APPCAST_URL" =~ ^https://github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/latest/download/appcast.xml$ &&
+     "$SWEEPIT_ED25519_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || {
+    echo "Provide both a GitHub HTTPS appcast and Sparkle public key" >&2; exit 1
+  }
+fi
 TIMESTAMP="${SWEEPIT_CODESIGN_TIMESTAMP:-none}"
 
 swift build -c release --package-path "$ROOT"
 
 rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Frameworks"
 cp "$ROOT/.build/release/Sweepit" "$APP_DIR/Contents/MacOS/Sweepit"
 cp "$ROOT/Assets/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+
+framework="$APP_DIR/Contents/Frameworks/Sparkle.framework"
+ditto "$ROOT/.build/release/Sparkle.framework" "$framework"
+cp "$ROOT/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP_DIR/Contents/Resources/Sparkle-LICENSE"
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -68,6 +80,20 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <string>$BUILD</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
+${SWEEPIT_APPCAST_URL:+  <key>SUFeedURL</key>
+  <string>$SWEEPIT_APPCAST_URL</string>
+  <key>SUPublicEDKey</key>
+  <string>${SWEEPIT_ED25519_PUBLIC_KEY:-}</string>
+  <key>SUEnableAutomaticChecks</key>
+  <false/>
+  <key>SURequireFeedBundleIdentifier</key>
+  <true/>
+  <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
+  <key>SUAutomaticallyUpdate</key>
+  <false/>}
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>
@@ -76,13 +102,21 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if ! codesign --force --deep --options runtime --timestamp="$TIMESTAMP" --sign "$IDENTITY" --identifier com.wehyn.sweepit "$APP_DIR"; then
-  # The linker already signed the binary ad hoc, so what is left would still open.
-  rm -rf "$APP_DIR"
-  echo "Signing failed, so there is no app in dist. Check the certificate chosen in sweepit.signIdentity." >&2
-  exit 1
-fi
-
+plutil -lint "$APP_DIR/Contents/Info.plist"
+# Sign inside out. Ad-hoc binaries have no Team ID for hardened library validation.
+flags=(--force --sign "$IDENTITY")
+if [[ "$IDENTITY" != - ]]; then flags+=(--options runtime); fi
+case "$TIMESTAMP" in
+  required) flags+=(--timestamp) ;;
+  none) flags+=(--timestamp=none) ;;
+  *) echo "Unknown timestamp policy" >&2; exit 1 ;;
+esac
+trap 'rm -rf "$APP_DIR"' ERR
+current="$framework/Versions/Current"
+for component in "$current"/XPCServices/{Downloader,Installer}.xpc "$current/Autoupdate" "$current/Updater.app" "$framework" "$APP_DIR"; do
+  codesign "${flags[@]}" "$component"
+done
 codesign --verify --deep --strict "$APP_DIR"
+trap - ERR
 
 echo "Built and signed $APP_DIR (version $VERSION, build $BUILD)"

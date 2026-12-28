@@ -27,7 +27,7 @@ fingerprint() {
     local index
     index="$(mktemp -t sweepit-check)"
     cp "$(git rev-parse --git-path index)" "$index"
-    GIT_INDEX_FILE="$index" git add -A -- Sources Tests Package.swift scripts/check.sh
+    GIT_INDEX_FILE="$index" git add -A -- Sources Tests Package.swift Package.resolved scripts/check.sh
     {
         GIT_INDEX_FILE="$index" git ls-files -s -- Sources Tests Package.swift Package.resolved scripts/check.sh
         xcrun swift --version 2>/dev/null

@@ -1,10 +1,16 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        UpdateManager.shared.gate.cleaning ? .terminateCancel : .terminateNow
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Keep Sweepit strictly menu-bar-only with no Dock icon or main window.
         NSApp.setActivationPolicy(.accessory)
+        UpdateManager.shared.start()
     }
 }
 
@@ -21,7 +27,8 @@ struct SweepitApp: App {
             Task { @MainActor in DemoMode.startScreenshotIfRequested(model: model) }
         }
         #else
-        _model = State(initialValue: AppModel())
+        let model = AppModel()
+        _model = State(initialValue: model)
         #endif
     }
 

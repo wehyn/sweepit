@@ -80,8 +80,14 @@ jobs:
         run: ./scripts/bundle.sh
       - name: Verify the app signature
         run: codesign --verify --deep --strict dist/Sweepit.app
-      - name: Upload the unsigned-for-distribution development bundle
+      - name: Preserve framework links in the development archive
+        run: |
+          if plutil -extract SUFeedURL raw dist/Sweepit.app/Contents/Info.plist; then exit 1; fi
+          ditto -c -k --keepParent dist/Sweepit.app dist/Sweepit-dev.zip
+      - name: Test signed feed, ZIP, checksums and mounted DMG with disposable keys
+        run: scripts/test-release.sh
+      - name: Upload the development bundle
         uses: actions/upload-artifact@v4
         with:
           name: Sweepit-${{ github.sha }}
-          path: dist/Sweepit.app
+          path: dist/Sweepit-dev.zip

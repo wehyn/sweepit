@@ -6,11 +6,13 @@ import SwiftUI
 /// All settings on one page, as a standard grouped form.
 struct SettingsPageView: View {
     @Bindable var model: AppModel
+    @ObservedObject private var updates = UpdateManager.shared
 
     var body: some View {
         Form {
             menuBarSection
             generalSection
+            updatesSection
             SettingsInsightsSection(model: model)
             quitSection
         }
@@ -115,6 +117,24 @@ struct SettingsPageView: View {
         model.trashReviewItems
             ? "You can put them back until you empty the Trash. Simulator runtimes and what's already in the Trash are always deleted for good."
             : "Review items are deleted for good. Only project build folders and unused Node versions still go to the Trash."
+    }
+
+    private var updatesSection: some View {
+        Section("Software Update") {
+            if updates.isConfigured {
+                Toggle("Automatically check for updates", isOn: Binding(get: { updates.checks }, set: updates.setChecks))
+                Toggle("Automatically download and install updates",
+                       isOn: Binding(get: { updates.checks && updates.installs }, set: updates.setInstalls))
+                    .disabled(!updates.checks)
+                Button("Check for Updates…", action: updates.checkForUpdates)
+                    .disabled(!updates.canCheck || model.isCleaning)
+                if model.isCleaning {
+                    Text("Updates will resume after cleaning.").foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Updates are unavailable in this build.").foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var fullDiskAccessRow: some View {

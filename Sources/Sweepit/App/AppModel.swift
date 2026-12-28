@@ -25,7 +25,9 @@ final class AppModel {
     var lastScannedAt: Date?
     var scanDurationSeconds: TimeInterval = 0
 
-    var isCleaning = false
+    var isCleaning = false {
+        didSet { UpdateManager.shared.gate.cleaning = isCleaning }
+    }
     var cleanProgress: ReclaimProgress?
     var lastCleanSummary: ReclaimRunSummary?
     var isStoppingClean = false
