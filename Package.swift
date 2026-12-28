@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "SweepitCore", targets: ["SweepitCore"]),
         .executable(name: "Sweepit", targets: ["Sweepit"])
     ],
+    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.1")],
     targets: [
         .target(
             name: "SweepitCore",
@@ -17,9 +18,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "Sweepit",
-            dependencies: ["SweepitCore"],
+            dependencies: ["SweepitCore", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/Sweepit",
             linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
                 // `swift build` marks the app as built with the macOS 15 SDK, so newer systems draw its
                 // controls in their old style. This states the SDK that has Liquid Glass; the app
                 // still runs on macOS 15.

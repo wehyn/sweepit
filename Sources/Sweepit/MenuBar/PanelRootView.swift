@@ -5,6 +5,7 @@ import SwiftUI
 /// Clean bar. Confirmations open as sheets.
 struct PanelRootView: View {
     @Bindable var model: AppModel
+    @ObservedObject private var updates = UpdateManager.shared
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -62,6 +63,10 @@ struct PanelRootView: View {
                 ToolbarGlassButton(title: "Back", systemImage: "chevron.left") { model.goBack() }
             }
             Spacer()
+            if updates.showReminder {
+                Button("Update Available…") { updates.checkForUpdates() }
+                    .disabled(model.isCleaning || !updates.canCheck)
+            }
             if canRefresh {
                 ToolbarGlassButton(title: refreshTitle, systemImage: "arrow.clockwise", isBusy: isRefreshing) {
                     model.refreshVisibleContent()

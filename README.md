@@ -37,17 +37,9 @@ chmod +x scripts/bundle.sh && ./scripts/bundle.sh
 open dist/Sweepit.app
 ```
 
-Pull requests and pushes to `main` run the same checks through GitHub Actions. A release is created by pushing a
-semantic version tag such as `v0.8.0`. The release workflow signs with a Developer ID Application certificate,
-notarizes the app, staples the ticket, verifies Gatekeeper acceptance and publishes a zip plus SHA-256 checksum.
-
-The release workflow needs these repository secrets:
-
-- `APPLE_CERTIFICATE_P12_BASE64`
-- `APPLE_CERTIFICATE_PASSWORD`
-- `APPLE_NOTARY_APPLE_ID`
-- `APPLE_NOTARY_TEAM_ID`
-- `APPLE_NOTARY_PASSWORD` (an app-specific password)
+Pull requests and pushes to main run the tests and exercise release packaging with disposable signing keys.
+Run `scripts/test-release.sh` locally for the same offline signature, checksum, ZIP and mounted DMG tests after
+dependencies resolve. It replaces the test artifacts in `dist/`. Never distribute these disposable-key builds.
 
 Local builds still use `git config sweepit.signIdentity` when it is set. That setting is private to the checkout and
 is never read by the release workflow.
@@ -62,6 +54,63 @@ git config sweepit.signIdentity <hash>
 
 Builds signed this way contain your name and team ID, so don't share them.
 
+## Installing and updating
+
+Download the DMG from [GitHub Releases](https://github.com/wehyn/sweepit/releases/latest), drag Sweepit to
+Applications, eject the image, then launch the installed copy. Hosted builds target Apple silicon and macOS 15+.
+For an ad-hoc release, macOS may block launch or ask for permissions again after updates. Verify the source
+and checksums first. If you trust the download, try opening it, then use System Settings → Privacy & Security
+→ Open Anyway if offered. Managed Macs may prohibit this. Do not disable Gatekeeper. Sparkle signatures
+authenticate updates after installation. They cannot establish Apple trust for the initial download.
+
+In Settings → Software Update, use **Check for Updates…** or opt into automatic checks. Automatic download
+and installation is a separate opt-in. Both start off. Cleaning and uninstalling defer update restarts.
+Ordinary local bundles and command-line builds have no feed and never start Sparkle.
+
+## Setting up releases
+
+GitHub hosts both the [stable appcast](https://github.com/wehyn/sweepit/releases/latest/download/appcast.xml)
+and version-specific ZIPs. No Pages setup is needed. The feed becomes available with the first published
+stable release. Keep the repository public and reserve Latest for releases containing this feed.
+
+1. Run `scripts/check.sh`, then `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account sweepit`.
+   Back up the Keychain entry securely. Set Actions **variable** `SWEEPIT_ED25519_PUBLIC_KEY` to the printed
+   public key. Use a new Sparkle 2.11 key (base64-encoded 32-byte seed). Keep the same key for subsequent builds.
+2. Create the GitHub environment named `release` in repository settings. Transfer the private key into Actions **secret** `SWEEPIT_ED25519_PRIVATE_KEY` privately. For example,
+   run this in a local shell with tracing off and an authenticated GitHub CLI. Never commit or print the seed. Protect the secret in the GitHub environment named `release` and restrict tag creation to trusted maintainers.
+
+   ```bash
+   (
+     set -eu
+     umask 077
+     dir="$(mktemp -d)"
+     trap 'rm -rf "$dir"' EXIT
+     .build/artifacts/sparkle/Sparkle/bin/generate_keys --account sweepit -x "$dir/key"
+     gh secret set --env release SWEEPIT_ED25519_PRIVATE_KEY < "$dir/key"
+   )
+   ```
+
+3. For free distribution, explicitly set Actions **variable** `SWEEPIT_RELEASE_MODE` to `adhoc`.
+   No Apple credentials are needed. The default `notarized` mode requires secrets `APPLE_CERTIFICATE_P12_BASE64`,
+   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_NOTARY_APPLE_ID`, `APPLE_NOTARY_TEAM_ID` and `APPLE_NOTARY_PASSWORD`
+   (app-specific password). It signs with Developer ID and verifies notarization and stapling for app and DMG.
+   Keep the same signing mode and Sparkle key after the first release. The workflow verifies the previous
+   signed feed and blocks a mode change. Switching channels requires a planned migration or manual reinstall.
+   Missing credentials fail the release. Protect release tags and restrict who can change the workflow.
+4. When ready to publish, push a new increasing stable tag like `v0.8.0` on a commit from `main`. The workflow uses its increasing run
+   number as CFBundleVersion. Keep that counter ahead of installed builds. It stages the signed appcast,
+   ZIP, DMG and SHA-256 manifest in a draft before making it Latest. Inspect and resolve any failed draft
+   before retrying. Download all four assets together and run `shasum -a 256 -c Sweepit-0.8.0.sha256`.
+5. Test with two successive releases on a spare Mac. Install the first from its DMG, then check manually
+   after publishing the second. Confirm the new version after relaunch and check that opt-in choices persist.
+   To test separately, use a public fork and its own key pair. A new key requires a planned migration or manual reinstall.
+
+For a local configured package, supply the same public variable and private secret as environment variables
+(`SPARKLE_ED25519_PRIVATE_KEY` locally for the private value) and run
+`SWEEPIT_VERSION=0.8.0 SWEEPIT_BUILD=1 scripts/release.sh --adhoc`. Set `GITHUB_REPOSITORY=owner/repo`
+for a fork. This creates files only. Omit the flag for strict signing with `SWEEPIT_RELEASE_IDENTITY`
+and the notary environment variables above.
+
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The bundled framework includes Sparkle’s license.

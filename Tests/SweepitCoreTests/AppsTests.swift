@@ -515,15 +515,23 @@ struct AppActionTests {
         #expect(blocks([bundle, bundle + "let/Contents/MacOS/x", "/usr/bin/tail"]) == [nil, nil])
 
         let helper = bundle + "/Contents/MacOS/foo-helper"
-        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: helper)
-        // macOS kills copies of its own tools unless they are signed again.
-        let codesign = Process()
-        codesign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        codesign.arguments = ["-f", "-s", "-", helper]
-        codesign.standardError = FileHandle.nullDevice
-        try codesign.run()
-        codesign.waitUntilExit()
-        try #require(codesign.terminationStatus == 0)
+        // Build a native fixture instead of copying and re-signing a macOS system binary.
+        // Signal readiness after exec and stay alive until the test closes stdin.
+        let source = fx.root.appendingPathComponent("helper.c")
+        try """
+        #include <unistd.h>
+        int main(void) {
+            char byte = '1';
+            if (write(STDOUT_FILENO, &byte, 1) != 1) return 1;
+            return read(STDIN_FILENO, &byte, 1) < 0;
+        }
+        """.write(to: source, atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        compiler.arguments = ["clang", source.path, "-o", helper]
+        try compiler.run()
+        compiler.waitUntilExit()
+        try #require(compiler.terminationStatus == 0)
         // Only mentions the bundle in its arguments, so it must not count.
         let bystander = Process()
         bystander.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
@@ -535,13 +543,19 @@ struct AppActionTests {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: helper)
-        process.arguments = ["20"]
+        let input = Pipe()
+        let ready = Pipe()
+        process.standardInput = input
+        process.standardOutput = ready
         try process.run()
-        defer { process.terminate() }
+        defer {
+            input.fileHandleForWriting.closeFile()
+            process.waitUntilExit()
+        }
+        try #require(ready.fileHandleForReading.readData(ofLength: 1) == Data("1".utf8))
         let expected = AppActionBlock.helperRunning(appName: "Foo", helperName: "foo-helper")
-        #expect(blocks(PathsInUse.liveExecutablePaths()) == [expected, expected])
-        // The helper-path result above is the behavior under test. Process.isRunning is timing-sensitive
-        // across macOS versions even after its executable path has been observed.
+        let paths = PathsInUse.liveExecutablePaths()
+        #expect(blocks(paths) == [expected, expected])
         #expect(expected.message.contains("foo-helper"))
     }
 

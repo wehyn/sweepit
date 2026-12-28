@@ -8,12 +8,15 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: sweepit-stable-release
   cancel-in-progress: false
 
 jobs:
   release:
-    name: Build, notarize and publish
+    name: Build and publish stable release
+    environment: release
+    env:
+      MODE: ${{ vars.SWEEPIT_RELEASE_MODE || 'notarized' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -26,8 +29,9 @@ jobs:
           git init --object-format=sha256 "$GITHUB_WORKSPACE"
           git -C "$GITHUB_WORKSPACE" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-          git -C "$GITHUB_WORKSPACE" -c http.extraheader="AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" -c http.extraheader="AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_REF" refs/heads/main:refs/remotes/origin/main
           git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
       - name: Select the newest Xcode 26
         shell: bash
@@ -39,7 +43,28 @@ jobs:
           sudo xcode-select -s "$(printf '%s\n' "${xcodes[@]}" | sort -V | tail -1)"
           xcodebuild -version
 
+      - name: Validate release mode and tag
+        run: |
+          [[ "$MODE" == notarized || "$MODE" == adhoc ]] || exit 1
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
+
+      - name: Find the previous stable update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          feeds="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '
+            .[] | select(.draft == false and .prerelease == false)
+            | .assets[] | select(.name == "appcast.xml") | .id')"
+          if [[ -n "$feeds" ]]; then
+            id="$(head -1 <<< "$feeds")"
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/previous.xml"
+            echo "SWEEPIT_PREVIOUS_FEED=$RUNNER_TEMP/previous.xml" >> "$GITHUB_ENV"
+          fi
+
       - name: Import the Developer ID certificate
+        if: env.MODE == 'notarized'
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -62,16 +87,41 @@ jobs:
           [[ -n "$identity" ]] || { echo "No Developer ID Application identity was imported" >&2; exit 1; }
           echo "SWEEPIT_RELEASE_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-      - name: Build, notarize and package Sweepit
+      - name: Build and package the app
         env:
           SWEEPIT_VERSION: ${{ github.ref_name }}
           SWEEPIT_BUILD: ${{ github.run_number }}
-          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
-          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
-        run: ./scripts/release.sh
+          APPLE_NOTARY_APPLE_ID: ${{ env.MODE == 'notarized' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
+          APPLE_NOTARY_TEAM_ID: ${{ env.MODE == 'notarized' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
+          APPLE_NOTARY_PASSWORD: ${{ env.MODE == 'notarized' && secrets.APPLE_NOTARY_PASSWORD || '' }}
+          SWEEPIT_ED25519_PUBLIC_KEY: ${{ vars.SWEEPIT_ED25519_PUBLIC_KEY }}
+        run: |
+          if [[ "$MODE" == adhoc ]]; then
+            scripts/release.sh --package-only --adhoc
+          else
+            scripts/release.sh --package-only
+          fi
 
-      - name: Publish the GitHub release
+      - name: Sign and verify update assets
+        env:
+          SWEEPIT_VERSION: ${{ github.ref_name }}
+          SWEEPIT_BUILD: ${{ github.run_number }}
+          SWEEPIT_RELEASE_MODE: ${{ env.MODE }}
+          SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SWEEPIT_ED25519_PRIVATE_KEY }}
+          SWEEPIT_ED25519_PUBLIC_KEY: ${{ vars.SWEEPIT_ED25519_PUBLIC_KEY }}
+        run: scripts/sign-release.sh
+
+      - name: Stage all assets before switching the latest feed
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/Sweepit-*.zip dist/Sweepit-*.sha256 --generate-notes
+        run: |
+          set -euo pipefail
+          cd dist
+          base="Sweepit-${GITHUB_REF_NAME#v}"
+          notes="Requires Apple silicon and macOS 15 or later."
+          if [[ "$MODE" == adhoc ]]; then
+            notes="$notes Ad-hoc signed and unnotarized. Gatekeeper may block opening this download."
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --generate-notes --notes "$notes" "$base.zip" "$base.dmg" "$base.sha256" appcast.xml
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
