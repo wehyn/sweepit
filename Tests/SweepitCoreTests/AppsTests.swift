@@ -539,7 +539,14 @@ struct AppActionTests {
         try process.run()
         defer { process.terminate() }
         let expected = AppActionBlock.helperRunning(appName: "Foo", helperName: "foo-helper")
-        #expect(blocks(PathsInUse.liveExecutablePaths()) == [expected, expected])
+        // Process.run can return before macOS exposes the executable in its process snapshot.
+        let deadline = ContinuousClock.now + .seconds(2)
+        var paths = PathsInUse.liveExecutablePaths()
+        while PathsInUse.executable(inside: bundle, executablePaths: paths) == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+            paths = PathsInUse.liveExecutablePaths()
+        }
+        #expect(blocks(paths) == [expected, expected])
         // The helper-path result above is the behavior under test. Process.isRunning is timing-sensitive
         // across macOS versions even after its executable path has been observed.
         #expect(expected.message.contains("foo-helper"))

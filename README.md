@@ -76,8 +76,8 @@ stable release. Keep the repository public and reserve Latest for releases conta
 1. Run `scripts/check.sh`, then `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account sweepit`.
    Back up the Keychain entry securely. Set Actions **variable** `SWEEPIT_ED25519_PUBLIC_KEY` to the printed
    public key. Use a new Sparkle 2.11 key (base64-encoded 32-byte seed). Keep the same key for subsequent builds.
-2. Transfer the private key into Actions **secret** `SWEEPIT_ED25519_PRIVATE_KEY` privately. For example,
-   run this in a local shell with tracing off and an authenticated GitHub CLI. Never commit or print the seed. Protect the secret with a GitHub release environment and restrict tag creation to trusted maintainers.
+2. Create the GitHub environment named `release` in repository settings. Transfer the private key into Actions **secret** `SWEEPIT_ED25519_PRIVATE_KEY` privately. For example,
+   run this in a local shell with tracing off and an authenticated GitHub CLI. Never commit or print the seed. Protect the secret in the GitHub environment named `release` and restrict tag creation to trusted maintainers.
 
    ```bash
    (
@@ -86,7 +86,7 @@ stable release. Keep the repository public and reserve Latest for releases conta
      dir="$(mktemp -d)"
      trap 'rm -rf "$dir"' EXIT
      .build/artifacts/sparkle/Sparkle/bin/generate_keys --account sweepit -x "$dir/key"
-     gh secret set SWEEPIT_ED25519_PRIVATE_KEY < "$dir/key"
+     gh secret set --env release SWEEPIT_ED25519_PRIVATE_KEY < "$dir/key"
    )
    ```
 

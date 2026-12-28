@@ -14,6 +14,7 @@ concurrency:
 jobs:
   release:
     name: Build and publish stable release
+    environment: release
     env:
       MODE: ${{ vars.SWEEPIT_RELEASE_MODE || 'notarized' }}
     runs-on: macos-26

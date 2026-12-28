@@ -47,7 +47,7 @@ for pair in 0.0.0:3 0.0.1:3 0.0.2:2; do
     fi
     grep -q "must both increase" "$tmp/error"
 done
-cp dist/Sweepit-0.0.1.zip dist/Sweepit-0.0.2.zip
+ln dist/Sweepit-0.0.1.zip dist/Sweepit-0.0.2.zip
 SWEEPIT_VERSION=0.0.2 SWEEPIT_BUILD=3 scripts/generate-appcast.sh
 rm dist/Sweepit-0.0.2.zip
 cp "$tmp/previous.xml" dist/appcast.xml
