@@ -122,9 +122,14 @@ struct SettingsPageView: View {
     private var updatesSection: some View {
         Section("Software Update") {
             if updates.isConfigured {
-                Toggle("Automatically check for updates", isOn: Binding(get: { updates.checks }, set: updates.setChecks))
-                Toggle("Automatically download and install updates",
-                       isOn: Binding(get: { updates.checks && updates.installs }, set: updates.setInstalls))
+                Toggle("Automatically check for updates", isOn: Binding(
+                    get: { updates.checks },
+                    set: { updates.setChecks($0) }
+                ))
+                Toggle("Automatically download and install updates", isOn: Binding(
+                    get: { updates.checks && updates.installs },
+                    set: { updates.setInstalls($0) }
+                ))
                     .disabled(!updates.checks)
                 Button("Check for Updates…", action: updates.checkForUpdates)
                     .disabled(!updates.canCheck || model.isCleaning)
