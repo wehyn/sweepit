@@ -415,7 +415,9 @@ final class AppModel {
                 for await reading in readings {
                     guard !Task.isCancelled, let self else { return }
                     self.liveMemoryMetrics = reading.memory
-                    self.liveCPUPercent = reading.cpuPercent
+                    if let cpuPercent = reading.cpuPercent {
+                        self.liveCPUPercent = cpuPercent
+                    }
                 }
             }
             return

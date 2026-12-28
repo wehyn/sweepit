@@ -271,7 +271,7 @@ public actor MetricsMonitor {
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let producer = Task.detached(priority: .utility) {
                 var baseline = readTicks()
-                var lastCPUPercent = 0.0
+                var lastCPUPercent: Double?
                 do {
                     if initialWarmup > .zero {
                         try await Task.sleep(for: initialWarmup)

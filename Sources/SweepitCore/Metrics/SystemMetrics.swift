@@ -331,12 +331,16 @@ public struct SystemMetricsSnapshot: Equatable, Sendable {
 public struct MemoryAndCPUReading: Equatable, Sendable {
     public let timestamp: Date
     public let memory: MemoryMetrics
-    public let cpuPercent: Double
+    public let cpuPercent: Double?
 
-    public init(timestamp: Date, memory: MemoryMetrics, cpuPercent: Double) {
+    public init(timestamp: Date, memory: MemoryMetrics, cpuPercent: Double?) {
         self.timestamp = timestamp
         self.memory = memory
-        self.cpuPercent = min(100, max(0, cpuPercent.isFinite ? cpuPercent : 0))
+        if let cpuPercent, cpuPercent.isFinite {
+            self.cpuPercent = min(100, max(0, cpuPercent))
+        } else {
+            self.cpuPercent = nil
+        }
     }
 }
 
