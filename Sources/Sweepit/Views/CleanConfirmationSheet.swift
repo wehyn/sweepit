@@ -31,10 +31,6 @@ struct CleanConfirmationSheet: View {
 
     @State private var copied = false
 
-    private var conflictByItemID: [String: [RunningAppConflict]] {
-        Dictionary(grouping: plan.conflicts, by: \.itemID)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
@@ -82,7 +78,7 @@ struct CleanConfirmationSheet: View {
                         pathPickerRow(child, picker: picker)
                     }
                 } else {
-                    ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(plan.visibleItems.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { RowDivider(leading: SweepitTokens.cardPadding) }
                         itemHeader(item)
                         // Not in one view with the header, so only the rows on screen are built.
@@ -112,7 +108,7 @@ struct CleanConfirmationSheet: View {
                     .frame(maxWidth: .infinity)
             }
             .panelButton(.primary)
-            .disabled(isCleaning || plan.targetCount == 0)
+            .disabled(isCleaning || plan.visibleTargetCount == 0)
             .keyboardShortcut(.defaultAction)
         }
     }
@@ -125,13 +121,12 @@ struct CleanConfirmationSheet: View {
         return NoticeCard(
             systemImage: "exclamationmark",
             color: SweepitColor.review,
-            title: "Some items are in use",
-            message: "\(appList)\(suffix) \(names.count == 1 ? "is" : "are") open and will be skipped, so less may be cleaned."
+            title: "Items in use hidden",
+            message: "Close \(appList)\(suffix), then open Clean again to include those items."
         ) { EmptyView() }
     }
 
     private func itemHeader(_ item: ScanItem) -> some View {
-        let itemConflicts = conflictByItemID[item.id] ?? []
         let badge = riskBadge(for: item)
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -142,10 +137,6 @@ struct CleanConfirmationSheet: View {
                 BadgeText(badge.label, color: badge.color)
                 if item.requiresAdmin {
                     BadgeText("Admin", systemImage: "lock.fill", color: SweepitColor.manual)
-                }
-                if !itemConflicts.isEmpty {
-                    let skipsAll = item.children.isEmpty || itemConflicts.count == item.children.count
-                    BadgeText(skipsAll ? "Open, will skip" : "\(itemConflicts.count) open", color: SweepitColor.review)
                 }
                 Spacer(minLength: 4)
                 RowValue(text: ByteFormatting.string(from: item.bytes))
@@ -165,21 +156,18 @@ struct CleanConfirmationSheet: View {
     private struct Target: Identifiable {
         let path: String
         var bytes: Int64?
-        var isOpen = false
         var id: String { path }
     }
 
     private func targets(of item: ScanItem) -> [Target] {
         guard !item.children.isEmpty else { return item.targetPaths.map { Target(path: $0) } }
-        let openIDs = Set((conflictByItemID[item.id] ?? []).compactMap(\.childID))
-        return item.children.map { Target(path: $0.path, bytes: $0.bytes, isOpen: openIDs.contains($0.id)) }
+        return item.children.map { Target(path: $0.path, bytes: $0.bytes) }
     }
 
     private func targetRow(_ target: Target) -> some View {
         HStack(spacing: 8) {
             pathText(target.path)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if target.isOpen { BadgeText("Open", color: SweepitColor.review) }
             if let bytes = target.bytes {
                 Text(ByteFormatting.adaptive(from: bytes))
                     .font(.subheadline)
@@ -260,24 +248,27 @@ struct CleanConfirmationSheet: View {
     }
 
     private var countText: String {
-        let count = plan.targetCount
+        let count = plan.visibleTargetCount
         return count == 1 ? "1 file or folder" : "All \(count) files and folders"
     }
 
     private var titleText: String {
-        let size = ByteFormatting.string(from: plan.totalBytes)
+        let size = ByteFormatting.string(from: plan.visibleTotalBytes)
         guard let context else { return "Clean \(size)?" }
         return "\(context.title), \(size)"
     }
 
     private var subtitleText: String {
         var sentences: [String] = []
-        if plan.bytesDeletedForGood > 0 {
-            let trashNote = plan.emptiesTrash ? ", including everything in the Trash" : ""
-            sentences.append("\(ByteFormatting.string(from: plan.bytesDeletedForGood)) is deleted for good\(trashNote).")
+        let visibleItems = plan.visibleItems
+        let visibleBytesToTrash = plan.visibleBytesToTrash
+        let visibleBytesDeletedForGood = plan.visibleTotalBytes - visibleBytesToTrash
+        if visibleBytesDeletedForGood > 0 {
+            let trashNote = visibleItems.contains(where: \.isTrash) ? ", including everything in the Trash" : ""
+            sentences.append("\(ByteFormatting.string(from: visibleBytesDeletedForGood)) is deleted for good\(trashNote).")
         }
-        if plan.bytesToTrash > 0 {
-            sentences.append("\(ByteFormatting.string(from: plan.bytesToTrash)) goes to the Trash and takes up space until you empty it.")
+        if visibleBytesToTrash > 0 {
+            sentences.append("\(ByteFormatting.string(from: visibleBytesToTrash)) goes to the Trash and takes up space until you empty it.")
         }
         return sentences.joined(separator: " ")
     }

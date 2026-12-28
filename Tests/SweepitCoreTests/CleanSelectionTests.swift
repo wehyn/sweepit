@@ -168,6 +168,59 @@ struct CleanPlanTests {
     private let admin = item("admin", .review, 1_000, requiresAdmin: true)
     private let project = item("project", .review, 10, alwaysMovesToTrash: true)
 
+    private func conflict(_ itemID: String, childID: String? = nil) -> RunningAppConflict {
+        RunningAppConflict(
+            itemID: itemID,
+            childID: childID,
+            matchedBundleID: "com.example.open",
+            displayName: "Example"
+        )
+    }
+
+    @Test("Hides a leaf target owned by an open app")
+    func hidesOpenLeaf() {
+        let plan = CleanPlan(items: [safe, review], trashReviewItems: true, conflicts: [conflict("safe")])
+
+        #expect(plan.items.map(\.id) == ["safe", "review"])
+        #expect(plan.visibleItems.map(\.id) == ["review"])
+        #expect(plan.visibleTargetCount == 1)
+    }
+
+    @Test("Keeps non-conflicted children in a grouped target")
+    func keepsClosedChildren() throws {
+        let plan = CleanPlan(
+            items: [group],
+            trashReviewItems: true,
+            conflicts: [conflict("group", childID: "a")]
+        )
+
+        let visible = try #require(plan.visibleItems.first)
+        #expect(visible.id == group.id)
+        #expect(visible.children.map(\.id) == ["b"])
+        #expect(visible.targetPaths == ["/b"])
+        #expect(visible.bytes == 20)
+    }
+
+    @Test("Removes a grouped target when every child is in use")
+    func hidesOpenGroup() {
+        let plan = CleanPlan(
+            items: [group],
+            trashReviewItems: true,
+            conflicts: [conflict("group", childID: "a"), conflict("group", childID: "b")]
+        )
+
+        #expect(plan.visibleItems.isEmpty)
+        #expect(plan.visibleTargetCount == 0)
+    }
+
+    @Test("Leaves a plan unchanged when no app is in use")
+    func leavesPlanWithoutConflicts() {
+        let plan = CleanPlan(items: [safe, group], trashReviewItems: true)
+
+        #expect(plan.visibleItems == plan.items)
+        #expect(plan.visibleTotalBytes == plan.totalBytes)
+    }
+
     @Test("Splits what goes to the Trash from what is deleted for good")
     func split() {
         let plan = CleanPlan(items: [safe, review, trash, admin, project], trashReviewItems: true)

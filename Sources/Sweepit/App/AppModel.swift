@@ -104,7 +104,8 @@ final class AppModel {
 
     private enum MetricsPollingMode: Equatable {
         case paused
-        case background
+        case backgroundCPU
+        case backgroundSnapshot
         case active
     }
 
@@ -277,15 +278,23 @@ final class AppModel {
     var menuBarLabel: String {
         switch menuBarMetric {
         case .freeSpace:
-            ByteFormatting.compactMenuBar(from: volume.availableBytes)
+            return ByteFormatting.compactMenuBar(from: volume.availableBytes)
         case .reclaimable:
-            selectedSizeLabel
+            return selectedSizeLabel
         case .cpuLoad:
             if let cpu = liveCPUPercent {
-                "\(Int(cpu.rounded()))%"
+                return "\(Int(cpu.rounded()))%"
             } else {
-                "—%"
+                return "—%"
             }
+        case .memoryUsed:
+            return liveSnapshot.map { ByteFormatting.memory(from: $0.memory.usedBytes) } ?? "—"
+        case .memoryAndCPU:
+            if let snapshot = liveSnapshot {
+                let memory = ByteFormatting.memory(from: snapshot.memory.usedBytes)
+                return "\(memory) · \(Int(snapshot.cpu.totalPercent.rounded()))%"
+            }
+            return "— · —%"
         }
     }
 
@@ -298,6 +307,8 @@ final class AppModel {
             return min(1, Double(selectionTotals.bytes) / Double(volume.totalBytes))
         case .cpuLoad:
             return min(1, max(0, (liveCPUPercent ?? 0) / 100))
+        case .memoryUsed, .memoryAndCPU:
+            return liveSnapshot?.memory.usedFraction ?? 0
         }
     }
 
@@ -365,7 +376,9 @@ final class AppModel {
         if isPanelVisible && page == .macStatus {
             desired = .active
         } else if menuBarMetric == .cpuLoad {
-            desired = .background
+            desired = .backgroundCPU
+        } else if menuBarMetric == .memoryUsed || menuBarMetric == .memoryAndCPU {
+            desired = .backgroundSnapshot
         } else {
             desired = .paused
         }
@@ -379,12 +392,23 @@ final class AppModel {
         guard desired != .paused else { return }
         previewSampleTask?.cancel()
 
-        if desired == .background {
+        if desired == .backgroundCPU {
             let percents = metricsMonitor.cpuPercents()
             metricsTask = Task { [weak self] in
                 for await percent in percents {
                     guard !Task.isCancelled, let self else { return }
                     self.liveCPUPercent = percent
+                }
+            }
+            return
+        }
+
+        if desired == .backgroundSnapshot {
+            let snapshots = metricsMonitor.snapshots(interval: .seconds(3), initialWarmup: .milliseconds(250))
+            metricsTask = Task { [weak self] in
+                for await snapshot in snapshots {
+                    guard !Task.isCancelled, let self else { return }
+                    self.ingestLiveSnapshot(snapshot)
                 }
             }
             return

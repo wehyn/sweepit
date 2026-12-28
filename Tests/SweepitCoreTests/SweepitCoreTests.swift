@@ -61,6 +61,24 @@ struct RiskTierTests {
     }
 }
 
+@Suite("MenuBarMetric")
+struct MenuBarMetricTests {
+    @Test("Includes the RAM display choices with stable titles")
+    func titles() {
+        #expect(MenuBarMetric.allCases.map(\.title) == [
+            "Free space", "Selected to clean", "CPU load", "RAM used", "RAM used, CPU load"
+        ])
+        #expect(MenuBarMetric.memoryUsed.rawValue == "memoryUsed")
+        #expect(MenuBarMetric.memoryAndCPU.rawValue == "memoryAndCPU")
+    }
+
+    @Test("Round trips the new settings values")
+    func codableRoundTrip() throws {
+        let data = try JSONEncoder().encode(MenuBarMetric.memoryAndCPU)
+        #expect(try JSONDecoder().decode(MenuBarMetric.self, from: data) == .memoryAndCPU)
+    }
+}
+
 @Suite("AppSettingsStore")
 struct AppSettingsStoreTests {
     @Test("Uses sensible defaults and persists changes in an isolated suite")

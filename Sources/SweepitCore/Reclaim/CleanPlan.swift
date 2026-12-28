@@ -22,6 +22,26 @@ public struct CleanPlan: Identifiable, Equatable, Sendable {
     }
 
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+    /// The part of the plan that is safe to show while the owning apps remain open.
+    /// The original `items` stay fixed for execution and for the running-app safety check.
+    public var visibleItems: [ScanItem] {
+        guard !conflicts.isEmpty else { return items }
+
+        return items.compactMap { item in
+            let itemConflicts = conflicts.filter { $0.itemID == item.id }
+            guard !itemConflicts.isEmpty else { return item }
+            guard !item.children.isEmpty else { return nil }
+
+            let openChildIDs = Set(itemConflicts.compactMap(\.childID))
+            let children = item.children.filter { !openChildIDs.contains($0.id) }
+            guard !children.isEmpty else { return nil }
+            return item.keeping(children)
+        }
+    }
+
+    public var visibleTotalBytes: Int64 { visibleItems.reduce(0) { $0 + $1.bytes } }
+    public var visibleBytesToTrash: Int64 { visibleItems.bytesToTrash(trashReviewItems: trashReviewItems) }
+    public var visibleTargetCount: Int { visibleItems.reduce(0) { $0 + $1.targetPaths.count } }
     public var bytesToTrash: Int64 { items.bytesToTrash(trashReviewItems: trashReviewItems) }
     public var bytesDeletedForGood: Int64 { totalBytes - bytesToTrash }
     public var targetCount: Int { items.reduce(0) { $0 + $1.targetPaths.count } }
@@ -30,6 +50,28 @@ public struct CleanPlan: Identifiable, Equatable, Sendable {
 
     public var options: ReclaimOptions {
         ReclaimOptions(trashReviewItems: trashReviewItems, skipRunningApps: true)
+    }
+}
+
+private extension ScanItem {
+    func keeping(_ children: [ScanChildItem]) -> ScanItem {
+        ScanItem(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            risk: risk,
+            category: category,
+            bytes: children.reduce(0) { $0 + $1.bytes },
+            itemCount: children.reduce(0) { $0 + $1.itemCount },
+            targetPaths: children.map(\.path),
+            children: children,
+            iconHint: iconHint,
+            requiresAdmin: requiresAdmin,
+            lastModified: lastModified,
+            permissionErrorCount: permissionErrorCount,
+            alwaysMovesToTrash: alwaysMovesToTrash,
+            bundleIdentifierHint: bundleIdentifierHint
+        )
     }
 }
 
