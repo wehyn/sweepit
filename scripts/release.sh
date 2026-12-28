@@ -7,6 +7,11 @@ export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-wehyn/sweepit}"
 [[ "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || exit 1
 [[ "$SWEEPIT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$SWEEPIT_BUILD" =~ ^[1-9][0-9]*$ ]] || exit 1
 export SWEEPIT_APPCAST_URL="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"
+package_only=false
+if [[ "${1:-}" == --package-only ]]; then
+    package_only=true
+    shift
+fi
 notary=true
 if [[ $# == 1 && "$1" == --adhoc ]]; then
     notary=false
@@ -21,9 +26,12 @@ elif [[ $# == 0 ]]; then
     : "${APPLE_NOTARY_APPLE_ID:?}" "${APPLE_NOTARY_TEAM_ID:?}" "${APPLE_NOTARY_PASSWORD:?}"
     export SWEEPIT_SIGN_IDENTITY="$SWEEPIT_RELEASE_IDENTITY" SWEEPIT_CODESIGN_TIMESTAMP=required
 else
-    echo "Usage: scripts/release.sh [--adhoc]" >&2; exit 1
+    echo "Usage: scripts/release.sh [--package-only] [--adhoc]" >&2; exit 1
 fi
-printf '%s\n' "${SPARKLE_ED25519_PRIVATE_KEY:?}" | swift scripts/update-key.swift
+# Keep the local signing seed out of all packaging subprocesses.
+seed="${SPARKLE_ED25519_PRIVATE_KEY:-}"
+unset SPARKLE_ED25519_PRIVATE_KEY
+: "${SWEEPIT_ED25519_PUBLIC_KEY:?}"
 scripts/bundle.sh
 cd dist
 tmp="$(mktemp -d ./package.XXXXXX)"
@@ -55,6 +63,5 @@ if $notary; then
     spctl --assess --type open --context context:primary-signature "$tmp/$base.dmg"
 fi
 mv "$tmp/$base.zip" "$tmp/$base.dmg" .
-../scripts/generate-appcast.sh
-shasum -a 256 "$base.zip" "$base.dmg" appcast.xml > "$base.sha256"
-../scripts/verify-package.sh "$base"
+if $package_only; then exit 0; fi
+SPARKLE_ED25519_PRIVATE_KEY="${seed:?}" ../scripts/sign-release.sh

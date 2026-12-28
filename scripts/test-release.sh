@@ -40,7 +40,16 @@ if SWEEPIT_RELEASE_MODE=notarized scripts/generate-appcast.sh 2>"$tmp/error"; th
     echo "Accepted a signing mode change" >&2; exit 1
 fi
 grep -q "Cannot change signing mode" "$tmp/error"
-SWEEPIT_RELEASE_MODE=adhoc scripts/generate-appcast.sh
+export SWEEPIT_RELEASE_MODE=adhoc
+for pair in 0.0.0:3 0.0.1:3 0.0.2:2; do
+    if SWEEPIT_VERSION="${pair%:*}" SWEEPIT_BUILD="${pair#*:}" scripts/generate-appcast.sh 2>"$tmp/error"; then
+        echo "Accepted non-increasing release" >&2; exit 1
+    fi
+    grep -q "must both increase" "$tmp/error"
+done
+cp dist/Sweepit-0.0.1.zip dist/Sweepit-0.0.2.zip
+SWEEPIT_VERSION=0.0.2 SWEEPIT_BUILD=3 scripts/generate-appcast.sh
+rm dist/Sweepit-0.0.2.zip
 cp "$tmp/previous.xml" dist/appcast.xml
 (cd dist && shasum -a 256 -c Sweepit-0.0.1.sha256)
 echo "Verified release and rejected modified feed and ZIP"

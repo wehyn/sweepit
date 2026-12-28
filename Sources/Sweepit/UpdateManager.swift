@@ -56,13 +56,6 @@ final class UpdateManager: NSObject, ObservableObject, SPUUpdaterDelegate, @prec
         controller?.checkForUpdates(nil)
     }
 
-    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-        if gate.cleaning {
-            throw NSError(domain: "com.wehyn.sweepit.updates", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "Try again when cleaning finishes."])
-        }
-    }
-
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
         gate.postpone(installHandler)

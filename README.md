@@ -77,7 +77,7 @@ stable release. Keep the repository public and reserve Latest for releases conta
    Back up the Keychain entry securely. Set Actions **variable** `SWEEPIT_ED25519_PUBLIC_KEY` to the printed
    public key. Use a new Sparkle 2.11 key (base64-encoded 32-byte seed). Keep the same key for subsequent builds.
 2. Transfer the private key into Actions **secret** `SWEEPIT_ED25519_PRIVATE_KEY` privately. For example,
-   run this in a local shell with tracing off and an authenticated GitHub CLI. Never commit or print the seed.
+   run this in a local shell with tracing off and an authenticated GitHub CLI. Never commit or print the seed. Protect the secret with a GitHub release environment and restrict tag creation to trusted maintainers.
 
    ```bash
    (
@@ -97,7 +97,7 @@ stable release. Keep the repository public and reserve Latest for releases conta
    Keep the same signing mode and Sparkle key after the first release. The workflow verifies the previous
    signed feed and blocks a mode change. Switching channels requires a planned migration or manual reinstall.
    Missing credentials fail the release. Protect release tags and restrict who can change the workflow.
-4. When ready to publish, push a new increasing stable tag like `v0.8.0`. The workflow uses its increasing run
+4. When ready to publish, push a new increasing stable tag like `v0.8.0` on a commit from `main`. The workflow uses its increasing run
    number as CFBundleVersion. Keep that counter ahead of installed builds. It stages the signed appcast,
    ZIP, DMG and SHA-256 manifest in a draft before making it Latest. Inspect and resolve any failed draft
    before retrying. Download all four assets together and run `shasum -a 256 -c Sweepit-0.8.0.sha256`.

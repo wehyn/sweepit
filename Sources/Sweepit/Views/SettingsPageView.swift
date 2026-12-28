@@ -130,11 +130,11 @@ struct SettingsPageView: View {
                     get: { updates.checks && updates.installs },
                     set: { updates.setInstalls($0) }
                 ))
-                    .disabled(!updates.checks)
+                .disabled(!updates.checks)
                 Button("Check for Updates…", action: updates.checkForUpdates)
                     .disabled(!updates.canCheck || model.isCleaning)
                 if model.isCleaning {
-                    Text("Updates will resume after cleaning.").foregroundStyle(.secondary)
+                    Text("Sweepit will wait until cleaning finishes before restarting for an update.").foregroundStyle(.secondary)
                 }
             } else {
                 Text("Updates are unavailable in this build.").foregroundStyle(.secondary)

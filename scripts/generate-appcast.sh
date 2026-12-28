@@ -17,6 +17,15 @@ if [[ -n "${SWEEPIT_PREVIOUS_FEED:-}" ]]; then
         echo "Cannot change signing mode on the existing update feed." >&2
         exit 1
     }
+    previous_version="$(xmllint --nonet --xpath 'string(/rss/channel/item/*[local-name()="shortVersionString"])' "$SWEEPIT_PREVIOUS_FEED")"
+    previous_build="$(xmllint --nonet --xpath 'string(/rss/channel/item/*[local-name()="version"])' "$SWEEPIT_PREVIOUS_FEED")"
+    python3 - "$previous_version" "$version" "$previous_build" "$build" <<'PYTHON'
+import sys
+def parts(value):
+    return tuple(map(int, value.split(".")))
+if parts(sys.argv[2]) <= parts(sys.argv[1]) or int(sys.argv[4]) <= int(sys.argv[3]):
+    sys.exit("Release version and build must both increase.")
+PYTHON
 fi
 signature="$(sign -p "$zip")"
 sign --verify "$zip" "$signature"

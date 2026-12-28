@@ -28,8 +28,9 @@ jobs:
           git init --object-format=sha256 "$GITHUB_WORKSPACE"
           git -C "$GITHUB_WORKSPACE" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-          git -C "$GITHUB_WORKSPACE" -c http.extraheader="AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" -c http.extraheader="AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_REF" refs/heads/main:refs/remotes/origin/main
           git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
       - name: Select the newest Xcode 26
         shell: bash
@@ -85,21 +86,29 @@ jobs:
           [[ -n "$identity" ]] || { echo "No Developer ID Application identity was imported" >&2; exit 1; }
           echo "SWEEPIT_RELEASE_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-      - name: Build and validate signed update
+      - name: Build and package the app
         env:
           SWEEPIT_VERSION: ${{ github.ref_name }}
           SWEEPIT_BUILD: ${{ github.run_number }}
           APPLE_NOTARY_APPLE_ID: ${{ env.MODE == 'notarized' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
           APPLE_NOTARY_TEAM_ID: ${{ env.MODE == 'notarized' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
           APPLE_NOTARY_PASSWORD: ${{ env.MODE == 'notarized' && secrets.APPLE_NOTARY_PASSWORD || '' }}
-          SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SWEEPIT_ED25519_PRIVATE_KEY }}
           SWEEPIT_ED25519_PUBLIC_KEY: ${{ vars.SWEEPIT_ED25519_PUBLIC_KEY }}
         run: |
           if [[ "$MODE" == adhoc ]]; then
-            scripts/release.sh --adhoc
+            scripts/release.sh --package-only --adhoc
           else
-            scripts/release.sh
+            scripts/release.sh --package-only
           fi
+
+      - name: Sign and verify update assets
+        env:
+          SWEEPIT_VERSION: ${{ github.ref_name }}
+          SWEEPIT_BUILD: ${{ github.run_number }}
+          SWEEPIT_RELEASE_MODE: ${{ env.MODE }}
+          SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SWEEPIT_ED25519_PRIVATE_KEY }}
+          SWEEPIT_ED25519_PUBLIC_KEY: ${{ vars.SWEEPIT_ED25519_PUBLIC_KEY }}
+        run: scripts/sign-release.sh
 
       - name: Stage all assets before switching the latest feed
         env:
