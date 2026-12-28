@@ -47,6 +47,20 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
 
+      - name: Find the previous stable update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          feeds="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '
+            .[] | select(.draft == false and .prerelease == false)
+            | .assets[] | select(.name == "appcast.xml") | .id')"
+          if [[ -n "$feeds" ]]; then
+            id="$(head -1 <<< "$feeds")"
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/previous.xml"
+            echo "SWEEPIT_PREVIOUS_FEED=$RUNNER_TEMP/previous.xml" >> "$GITHUB_ENV"
+          fi
+
       - name: Import the Developer ID certificate
         if: env.MODE == 'notarized'
         env:

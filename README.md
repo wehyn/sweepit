@@ -94,6 +94,8 @@ stable release. Keep the repository public and reserve Latest for releases conta
    No Apple credentials are needed. The default `notarized` mode requires secrets `APPLE_CERTIFICATE_P12_BASE64`,
    `APPLE_CERTIFICATE_PASSWORD`, `APPLE_NOTARY_APPLE_ID`, `APPLE_NOTARY_TEAM_ID` and `APPLE_NOTARY_PASSWORD`
    (app-specific password). It signs with Developer ID and verifies notarization and stapling for app and DMG.
+   Keep the same signing mode and Sparkle key after the first release. The workflow verifies the previous
+   signed feed and blocks a mode change. Switching channels requires a planned migration or manual reinstall.
    Missing credentials fail the release. Protect release tags and restrict who can change the workflow.
 4. When ready to publish, push a new increasing stable tag like `v0.8.0`. The workflow uses its increasing run
    number as CFBundleVersion. Keep that counter ahead of installed builds. It stages the signed appcast,

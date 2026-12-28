@@ -33,4 +33,14 @@ printf x >> "$tmp/modified.zip"
 if "$sign" --ed-key-file "$tmp/key" --verify "$tmp/modified.zip" "$signature" 2>/dev/null; then
     echo "Accepted modified ZIP" >&2; exit 1
 fi
+cp dist/appcast.xml "$tmp/previous.xml"
+export SWEEPIT_PREVIOUS_FEED="$tmp/previous.xml"
+export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-wehyn/sweepit}"
+if SWEEPIT_RELEASE_MODE=notarized scripts/generate-appcast.sh 2>"$tmp/error"; then
+    echo "Accepted a signing mode change" >&2; exit 1
+fi
+grep -q "Cannot change signing mode" "$tmp/error"
+SWEEPIT_RELEASE_MODE=adhoc scripts/generate-appcast.sh
+cp "$tmp/previous.xml" dist/appcast.xml
+(cd dist && shasum -a 256 -c Sweepit-0.0.1.sha256)
 echo "Verified release and rejected modified feed and ZIP"

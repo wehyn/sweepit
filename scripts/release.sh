@@ -10,9 +10,11 @@ export SWEEPIT_APPCAST_URL="https://github.com/$GITHUB_REPOSITORY/releases/lates
 notary=true
 if [[ $# == 1 && "$1" == --adhoc ]]; then
     notary=false
+    export SWEEPIT_RELEASE_MODE=adhoc
     export SWEEPIT_SIGN_IDENTITY=- SWEEPIT_CODESIGN_TIMESTAMP=none
     echo "Ad-hoc distribution. Gatekeeper may block installation."
 elif [[ $# == 0 ]]; then
+    export SWEEPIT_RELEASE_MODE=notarized
     [[ "${SWEEPIT_RELEASE_IDENTITY:-}" == "Developer ID Application: "* ]] || {
         echo "A Developer ID Application identity is required" >&2; exit 1
     }
