@@ -107,7 +107,7 @@ final class AppModel {
     private enum MetricsPollingMode: Equatable {
         case paused
         case backgroundCPU
-        case backgroundSnapshot
+        case backgroundMemoryCPU
         case active
     }
 
@@ -191,7 +191,7 @@ final class AppModel {
 
         if fdaStatus == .granted { forgetFDABannerDismissal() }
 
-        // Start lightweight background polling immediately if menu bar is configured to CPU load.
+        // Start lightweight background polling immediately for a live CPU or RAM menu-bar metric.
         updateMetricsPolling()
         reloadOperationHistory()
         loadHistory()
@@ -369,8 +369,11 @@ final class AppModel {
         let monitor = metricsMonitor
         previewSampleTask = Task { [weak self] in
             let snapshot = await monitor.sampleOnce(warmup: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            self?.ingestLiveSnapshot(snapshot, appendToHistory: false)
+            guard !Task.isCancelled, let self else { return }
+            if self.liveSnapshot.map({ !$0.isRecent(now: Date()) }) ?? true {
+                self.isLiveSnapshotStale = true
+            }
+            self.ingestLiveSnapshot(snapshot, appendToHistory: false)
         }
     }
 
@@ -381,14 +384,13 @@ final class AppModel {
         } else if menuBarMetric == .cpuLoad {
             desired = .backgroundCPU
         } else if menuBarMetric == .memoryUsed || menuBarMetric == .memoryAndCPU {
-            desired = .backgroundSnapshot
+            desired = .backgroundMemoryCPU
         } else {
             desired = .paused
         }
 
         guard desired != activePollingMode else { return }
 
-        let enteringActive = desired == .active && activePollingMode != .active
         metricsTask?.cancel()
         metricsTask = nil
         activePollingMode = desired
@@ -407,7 +409,7 @@ final class AppModel {
             return
         }
 
-        if desired == .backgroundSnapshot {
+        if desired == .backgroundMemoryCPU {
             let readings = metricsMonitor.memoryAndCPU(interval: .seconds(3), initialWarmup: .milliseconds(250))
             metricsTask = Task { [weak self] in
                 for await reading in readings {
@@ -419,7 +421,8 @@ final class AppModel {
             return
         }
 
-        isLiveSnapshotStale = enteringActive || liveSnapshot.map { !$0.isRecent(now: Date()) } ?? false
+        let snapshotIsStale = liveSnapshot.map { !$0.isRecent(now: Date()) } ?? true
+        isLiveSnapshotStale = isLiveSnapshotStale || snapshotIsStale
         let warmup: Duration = liveSnapshot == nil ? .milliseconds(250) : .milliseconds(150)
         let snapshots = metricsMonitor.snapshots(interval: .milliseconds(1500), initialWarmup: warmup)
         metricsTask = Task { [weak self] in

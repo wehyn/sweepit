@@ -271,23 +271,23 @@ public actor MetricsMonitor {
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let producer = Task.detached(priority: .utility) {
                 var baseline = readTicks()
+                var lastCPUPercent = 0.0
                 do {
                     if initialWarmup > .zero {
                         try await Task.sleep(for: initialWarmup)
                     }
                     while !Task.isCancelled {
                         let current = readTicks()
-                        let cpuPercent: Double
-                        if let current {
-                            cpuPercent = baseline.map {
-                                MetricsMath.cpuPercentages(previous: $0, current: current).total
-                            } ?? 0
+                        if let current, current != baseline {
+                            if let previous = baseline {
+                                lastCPUPercent = MetricsMath.cpuPercentages(
+                                    previous: previous, current: current
+                                ).total
+                            }
                             baseline = current
-                        } else {
-                            cpuPercent = 0
                         }
                         continuation.yield(MemoryAndCPUReading(
-                            timestamp: Date(), memory: readMemory(), cpuPercent: cpuPercent
+                            timestamp: Date(), memory: readMemory(), cpuPercent: lastCPUPercent
                         ))
                         try await Task.sleep(for: interval, tolerance: tolerance)
                     }

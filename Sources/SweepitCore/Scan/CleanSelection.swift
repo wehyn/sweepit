@@ -130,6 +130,12 @@ public struct CleanSelection: Equatable, Sendable {
         for item in plan.items where item.isSelectedOnlyByHand {
             set(item, selected: false)
         }
+        // A hand-selected Trash can itself be hidden when a process is using it, so it is absent from
+        // `plan.items`. It still must be unticked after this clean, because the next confirmation may
+        // otherwise permanently remove the items that this run moved there.
+        if plan.conflicts.contains(where: { $0.itemID == ScanItem.trashItemID }) {
+            itemIDs.remove(ScanItem.trashItemID)
+        }
     }
 
     private static func isBulkSelectable(_ item: ScanItem) -> Bool {

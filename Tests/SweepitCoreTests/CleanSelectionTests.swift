@@ -141,6 +141,25 @@ struct CleanSelectionTests {
         #expect(selectedIDs(selection) == ["safe", "group"])
     }
 
+    @Test("Confirming a clean unticks a Trash hidden by an in-use conflict")
+    func confirmUnticksHiddenTrash() {
+        var selection = scanned()
+        selection.toggle(trash)
+        let plan = CleanPlan(
+            items: selection.items(in: everything),
+            trashReviewItems: true,
+            conflicts: [RunningAppConflict(
+                itemID: ScanItem.trashItemID,
+                matchedBundleID: "com.example.process",
+                displayName: "Example process"
+            )]
+        )
+
+        #expect(plan.items.map(\.id) == ["safe", "group"])
+        selection.didConfirm(plan)
+        #expect(!selection.itemIDs.contains(ScanItem.trashItemID))
+    }
+
     @Test("Only a complete scan drops items that are gone")
     func pruning() {
         var selection = scanned()

@@ -6,7 +6,7 @@ public struct CleanPlan: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let items: [ScanItem]
     public let trashReviewItems: Bool
-    /// Open apps that own some of `items`.
+    /// Open apps that owned targets removed from this confirmation plan.
     public let conflicts: [RunningAppConflict]
 
     public init(

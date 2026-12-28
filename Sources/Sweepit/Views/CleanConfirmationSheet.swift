@@ -125,11 +125,15 @@ struct CleanConfirmationSheet: View {
     }
 
     private var runningAppBanner: some View {
+        let names = Array(Set(plan.conflicts.map(\.displayName))).sorted()
+        let targetList = names.prefix(3).joined(separator: ", ")
+        let suffix = names.count > 3 ? " and \(names.count - 3) more" : ""
+
         return NoticeCard(
             systemImage: "exclamationmark",
             color: SweepitColor.review,
             title: "Items in use hidden",
-            message: "Some selected items belong to apps that are currently open. Close those apps, then open Clean again to include them."
+            message: "In use: \(targetList)\(suffix). Close the owning apps or processes, then open Clean again to include them."
         ) { EmptyView() }
     }
 
@@ -249,6 +253,7 @@ struct CleanConfirmationSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(copied ? "Copied" : "Copy Plan") { copyPlanToPasteboard() }
                 .linkButton()
+                .disabled(plan.targetCount == 0)
                 .fixedSize()
                 .help("Copy the full list of paths")
         }
